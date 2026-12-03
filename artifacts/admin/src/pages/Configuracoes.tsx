@@ -73,7 +73,7 @@ export default function Configuracoes() {
         });
         setLoading(false);
       }).catch(() => setLoading(false));
-  }, [token]);
+  }, []  // eslint-disable-line react-hooks/exhaustive-deps);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
