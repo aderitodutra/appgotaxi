@@ -1,6 +1,7 @@
 import app from "./app";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { superAdminEmails as superAdminEmailList } from "./lib/adminAuth";
 
 const rawPort = process.env["PORT"];
 
@@ -496,18 +497,18 @@ async function runStartupMigrations() {
   }
 
   if ((process.env["JWT_SECRET"]?.trim().length ?? 0) < 32) {
-  console.error("JWT_SECRET ausente ou curto (min. 32 caracteres): login do Super Admin ficara bloqueado ate configurar.");
-}
-const superAdminEmail = process.env["SUPER_ADMIN_EMAIL"]?.trim();
-  if (superAdminEmail) {
+    console.error("JWT_SECRET ausente ou curto (min. 32 caracteres): login do Super Admin ficara bloqueado ate configurar.");
+  }
+  const superAdminEmails = superAdminEmailList();
+  for (const superAdminEmail of superAdminEmails) {
     const restored = await db.execute(sql`
       UPDATE usuarios
       SET papel = 'admin', ativo = true
-      WHERE LOWER(TRIM(email)) = LOWER(${superAdminEmail})
+      WHERE LOWER(TRIM(email)) = ${superAdminEmail}
       RETURNING id
     `);
     if (restored.rows.length === 0) {
-      console.warn("SUPER_ADMIN_EMAIL is configured, but no matching user was found");
+      console.warn(`SUPER_ADMIN_EMAIL is configured, but no matching user was found: ${superAdminEmail}`);
     }
   }
 
