@@ -376,6 +376,14 @@ router.patch("/usuarios/:id", requireAdmin, async (req, res) => {
     }
 
     if (!sets.length) return res.status(400).json({ error: "nothing to update" });
+    if (email !== undefined || papel !== undefined) {
+      const cur = ((await db.execute(`SELECT email, papel FROM usuarios WHERE id = ${id} LIMIT 1`)) as any).rows?.[0];
+      const finalPapel = papel !== undefined ? String(papel) : cur?.papel;
+      const finalEmail = email !== undefined ? String(email).trim().toLowerCase() : cur?.email;
+      if (finalPapel === "admin" && !isAllowedAdminEmail(finalEmail)) {
+        return res.status(400).json({ error: "email_fora_super_admin", message: "Este e-mail não está em SUPER_ADMIN_EMAIL no Easypanel. Atualize lá primeiro, senão o Super Admin perde o acesso." });
+      }
+    }
     try {
       const rows = await db.execute(
         `UPDATE usuarios SET ${sets.join(", ")} WHERE id = ${id} RETURNING id, nome, email, papel, empresa_id, ativo, genero`
