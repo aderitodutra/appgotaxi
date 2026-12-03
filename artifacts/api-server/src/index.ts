@@ -500,13 +500,10 @@ async function runStartupMigrations() {
     console.error("JWT_SECRET ausente ou curto (min. 32 caracteres): login do Super Admin ficara bloqueado ate configurar.");
   }
   const superAdminEmails = superAdminEmailList();
-  // Bootstrap only: with no admin at all (fresh install), promote the SUPER_ADMIN_EMAIL user.
+  // Never auto-promote (public signups don't verify e-mail ownership); fresh installs create the admin via SQL.
   const adminCount = await db.execute(sql`SELECT COUNT(*)::int AS n FROM usuarios WHERE papel = 'admin'`);
-  if (superAdminEmails.length && Number((adminCount.rows[0] as any)?.n ?? 0) === 0) {
-    await db.execute(sql`
-      UPDATE usuarios SET papel = 'admin', ativo = true
-      WHERE id = (SELECT id FROM usuarios WHERE LOWER(TRIM(email)) = ${superAdminEmails[0]} ORDER BY id LIMIT 1)
-    `);
+  if (Number((adminCount.rows[0] as any)?.n ?? 0) === 0) {
+    console.error("Nenhum usuario com papel 'admin'. Crie o Super Admin pelo SQL (UPDATE usuarios SET papel='admin', senha_hash=<bcrypt> ...) com o e-mail de SUPER_ADMIN_EMAIL.");
   }
   for (const superAdminEmail of superAdminEmails) {
     const restored = await db.execute(sql`
