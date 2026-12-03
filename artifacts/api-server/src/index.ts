@@ -503,12 +503,13 @@ async function runStartupMigrations() {
   for (const superAdminEmail of superAdminEmails) {
     const restored = await db.execute(sql`
       UPDATE usuarios
-      SET papel = 'admin', ativo = true
-      WHERE LOWER(TRIM(email)) = ${superAdminEmail}
+      SET ativo = true
+      WHERE LOWER(TRIM(email)) = ${superAdminEmail} AND papel = 'admin'
       RETURNING id
     `);
+    // Never promote: anyone can sign up with an e-mail they don't own.
     if (restored.rows.length === 0) {
-      console.warn(`SUPER_ADMIN_EMAIL is configured, but no matching user was found: ${superAdminEmail}`);
+      console.warn(`SUPER_ADMIN_EMAIL is configured, but no admin user has this e-mail: ${superAdminEmail}`);
     }
   }
 
