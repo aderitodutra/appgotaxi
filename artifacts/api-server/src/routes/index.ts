@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import authRouter from "./auth";
 import empresasRouter from "./empresas";
+import { requireAdmin } from "../lib/adminAuth";
 import motoristaRouter from "./motorista";
 import motoristaAppRouter from "./motorista-app";
 import ecommerceRouter from "./ecommerce";
@@ -38,7 +39,7 @@ router.use("/pdv/encomendas", encomendasRouter);
 router.use("/pdv/corporativo", corporativoRouter);
 router.use("/corporativo-cadastro", corporativoCadastroRouter);
 router.use("/pdv", pdvRouter);
-router.use("/empresas", empresasRouter);
+router.use("/empresas", requireAdmin, empresasRouter);
 router.get("/modulos", (_req, res) => {
   res.json([
     { id: "motorista", nome: "Motorista App", descricao: "Gestão de corridas e motoristas", icone: "car", ativo: true, cor: "#FF6B35" },

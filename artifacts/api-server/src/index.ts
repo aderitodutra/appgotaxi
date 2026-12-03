@@ -495,7 +495,10 @@ async function runStartupMigrations() {
     }
   }
 
-  const superAdminEmail = process.env["SUPER_ADMIN_EMAIL"]?.trim();
+  if ((process.env["JWT_SECRET"]?.trim().length ?? 0) < 32) {
+  console.error("JWT_SECRET ausente ou curto (min. 32 caracteres): login do Super Admin ficara bloqueado ate configurar.");
+}
+const superAdminEmail = process.env["SUPER_ADMIN_EMAIL"]?.trim();
   if (superAdminEmail) {
     const restored = await db.execute(sql`
       UPDATE usuarios

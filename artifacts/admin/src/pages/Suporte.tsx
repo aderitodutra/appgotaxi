@@ -4,9 +4,10 @@ import {
   CheckCircle, Clock, AlertCircle, X, Tag, Filter, RefreshCw,
   Settings, Save, RotateCcw
 } from "lucide-react";
+import { authHeaders } from "@/lib/auth";
 
 const API = "/api";
-const ADMIN_TOKEN = btoa("superadmin");
+const adminHeaders = () => authHeaders(localStorage.getItem("admin_token"));
 
 function normalizeDate(iso: string): Date {
   return new Date(iso.replace(" ", "T").replace("+00", "Z"));
@@ -85,7 +86,7 @@ function ConfiguracaoIA() {
   const [feedback, setFeedback] = useState<{ tipo: "ok" | "erro"; msg: string } | null>(null);
 
   useEffect(() => {
-    fetch(`${API}/admin/suporte/config/prompt`)
+    fetch(`${API}/admin/suporte/config/prompt`, { headers: adminHeaders() })
       .then(r => r.json())
       .then(d => {
         setPrompt(d.prompt ?? DEFAULT_PROMPT);
@@ -105,7 +106,7 @@ function ConfiguracaoIA() {
     try {
       const r = await fetch(`${API}/admin/suporte/config/prompt`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: adminHeaders(),
         body: JSON.stringify({ prompt: prompt.trim() }),
       });
       if (r.ok) {
@@ -227,7 +228,7 @@ export default function Suporte() {
   const fetchTickets = useCallback(async () => {
     try {
       const qs = filtroStatus ? `?status=${filtroStatus}` : "";
-      const r = await fetch(`${API}/admin/suporte/tickets${qs}`);
+      const r = await fetch(`${API}/admin/suporte/tickets${qs}`, { headers: adminHeaders() });
       if (r.ok) setTickets(await r.json());
     } catch {}
     setLoading(false);
@@ -235,7 +236,7 @@ export default function Suporte() {
 
   const fetchMensagens = useCallback(async (tid: number) => {
     try {
-      const r = await fetch(`${API}/admin/suporte/tickets/${tid}/mensagens`);
+      const r = await fetch(`${API}/admin/suporte/tickets/${tid}/mensagens`, { headers: adminHeaders() });
       if (r.ok) setMensagens(await r.json());
     } catch {}
   }, []);
@@ -266,7 +267,7 @@ export default function Suporte() {
     try {
       const r = await fetch(`${API}/admin/suporte/tickets/${selecionado.id}/mensagens`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: adminHeaders(),
         body: JSON.stringify({ mensagem: msg }),
       });
       if (r.ok) {
@@ -283,7 +284,7 @@ export default function Suporte() {
     if (!selecionado) return;
     await fetch(`${API}/admin/suporte/tickets/${selecionado.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: adminHeaders(),
       body: JSON.stringify({ status }),
     });
     setSelecionado(prev => prev ? { ...prev, status } : prev);
@@ -294,7 +295,7 @@ export default function Suporte() {
     if (!selecionado) return;
     await fetch(`${API}/admin/suporte/tickets/${selecionado.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: adminHeaders(),
       body: JSON.stringify({ prioridade }),
     });
     setSelecionado(prev => prev ? { ...prev, prioridade } : prev);

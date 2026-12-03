@@ -10,6 +10,7 @@ type AuthCtx = {
   loading: boolean;
   login: (email: string, senha: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
+  updateToken: (token: string) => void;
 };
 
 const Ctx = createContext<AuthCtx | null>(null);
@@ -33,7 +34,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ email, senha }),
     });
     const data = await r.json();
-    if (!r.ok) return { ok: false, error: data.error === "not_admin" ? "Acesso restrito a administradores" : "Email ou senha inválidos" };
+    if (!r.ok) return { ok: false, error: data.error === "not_admin" ? "Acesso restrito ao super admin" : data.error === "too_many_attempts" ? (data.message || "Muitas tentativas. Aguarde alguns minutos.") : "Email ou senha inválidos" };
     setToken(data.token);
     setUser(data.user);
     localStorage.setItem("admin_token", data.token);
@@ -45,7 +46,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem("admin_token");
   }, []);
 
-  return <Ctx.Provider value={{ user, token, loading, login, logout }}>{children}</Ctx.Provider>;
+  const updateToken = useCallback((t: string) => {
+    setToken(t);
+    localStorage.setItem("admin_token", t);
+  }, []);
+
+  return <Ctx.Provider value={{ user, token, loading, login, logout, updateToken }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth() {

@@ -3,11 +3,12 @@ import { db } from "@workspace/db";
 import { entregasTable } from "@workspace/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { customerIdFromRequest } from "../lib/customerToken";
+import { requireAdmin } from "../lib/adminAuth";
 
 const router: IRouter = Router();
 
 // ── ADMIN: list all entregas (with empresa info) ────────────────────────────
-router.get("/admin/list", async (_req: Request, res: Response) => {
+router.get("/admin/list", requireAdmin, async (_req: Request, res: Response) => {
   try {
     const rows = await db.execute(sql`
       SELECT
@@ -43,7 +44,7 @@ router.get("/admin/list", async (_req: Request, res: Response) => {
 });
 
 // ── ADMIN: stats (totals + today) ────────────────────────────────────────────
-router.get("/admin/stats", async (_req: Request, res: Response) => {
+router.get("/admin/stats", requireAdmin, async (_req: Request, res: Response) => {
   try {
     const r = await db.execute(sql`
       SELECT

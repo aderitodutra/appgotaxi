@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import OpenAI from "openai";
+import { requireAdmin } from "../lib/adminAuth";
 
 const openai = new OpenAI({
   baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
@@ -242,6 +243,7 @@ pdvRouter.get("/nao-lidas", async (req, res) => {
 
 // ── Admin Router ─────────────────────────────────────────────────────────────
 export const adminRouter = Router();
+adminRouter.use(requireAdmin);
 
 // GET /api/admin/suporte/tickets
 adminRouter.get("/tickets", async (req, res) => {
