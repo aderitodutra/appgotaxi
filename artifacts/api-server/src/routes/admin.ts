@@ -9,7 +9,7 @@ import multer from "multer";
 import { ensureViagemSchema, normalizarGenero } from "../lib/viagemMulher";
 import path from "path";
 import fs from "fs/promises";
-import { requireAdmin, signAdminToken, isAllowedAdminEmail, loginLockedMinutes, registerLoginFailure, clearLoginFailures } from "../lib/adminAuth";
+import { requireAdmin, signAdminToken, isAllowedAdminEmail, beginLoginAttempt, clearLoginAttempts, clientIp } from "../lib/adminAuth";
 
 const router: IRouter = Router();
 
@@ -22,23 +22,21 @@ router.post("/login", async (req, res) => {
     const email = String(req.body?.email || "").trim().toLowerCase();
     const senha = String(req.body?.senha || "");
     if (!email || !senha) return res.status(400).json({ error: "invalid_credentials" });
-    const locked = loginLockedMinutes(req, email);
+    const locked = beginLoginAttempt(req);
     if (locked) return res.status(429).json({ error: "too_many_attempts", message: `Muitas tentativas. Tente de novo em ${locked} min.` });
     const [user] = await db.select().from(usuariosTable).where(sql`LOWER(TRIM(${usuariosTable.email})) = ${email}`).limit(1);
     const bcrypt = await import("bcryptjs");
     const ok = !!user && String(user.senhaHash || "").startsWith("$2") && await bcrypt.compare(senha, user.senhaHash);
     if (!user || !ok) {
-      registerLoginFailure(req, email);
-      console.warn(`[admin-login] falha email=${email} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
+      console.warn(`[admin-login] falha email=${JSON.stringify(email)} ip=${clientIp(req)}`);
       return res.status(401).json({ error: "invalid_credentials" });
     }
     if (user.papel !== "admin" || (user as any).ativo === false || !isAllowedAdminEmail(user.email)) {
-      registerLoginFailure(req, email);
-      console.warn(`[admin-login] bloqueado (nao e super admin) email=${email} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
+      console.warn(`[admin-login] bloqueado (nao e super admin) email=${JSON.stringify(email)} ip=${clientIp(req)}`);
       return res.status(403).json({ error: "not_admin" });
     }
-    clearLoginFailures(req, email);
-    console.log(`[admin-login] ok id=${user.id} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
+    clearLoginAttempts(req);
+    console.log(`[admin-login] ok id=${user.id} ip=${clientIp(req)}`);
     const token = signAdminToken(user);
     return res.json({ token, user: { id: user.id, nome: user.nome, email: user.email, papel: user.papel } });
   } catch (err) {
