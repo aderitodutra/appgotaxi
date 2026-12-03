@@ -3,28 +3,15 @@ import { db } from "@workspace/db";
 import { produtosTable, pedidosTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
 import { sql } from "drizzle-orm";
-import jwt from "jsonwebtoken";
 import { decodeClienteTokenFromReq, gerarComissaoCliente } from "../lib/comissaoAfiliado";
 import { verifyPdvFinancialToken } from "../lib/pdvFinancialAuth";
+import { requireAdmin } from "../lib/adminAuth";
 
-const JWT_SECRET = process.env["JWT_SECRET"] || "gotaxi-admin-secret-2024";
 
 function getAuthenticatedEmpresaId(req: Request): number | null {
   return verifyPdvFinancialToken(req)?.empresaId ?? null;
 }
 
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith("Bearer ")) { res.status(401).json({ error: "unauthorized" }); return; }
-  try {
-    const payload = jwt.verify(auth.slice(7), JWT_SECRET) as any;
-    if (payload.papel !== "admin") { res.status(403).json({ error: "forbidden" }); return; }
-    (req as any).adminUser = payload;
-    next();
-  } catch {
-    res.status(401).json({ error: "invalid_token" });
-  }
-}
 
 async function ensureEcommerceColumns() {
   await db.execute(sql`ALTER TABLE empresas ADD COLUMN IF NOT EXISTS ecommerce_status TEXT NOT NULL DEFAULT 'ativo'`);

@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { normalizarTelefone, telefoneNormalizadoSql } from "../lib/telefone";
 import { ensureTreinamentoVideosTable } from "../lib/treinamentoVideos";
+import { checkAdmin } from "../lib/adminAuth";
 
 const router: IRouter = Router();
 const JWT_SECRET = process.env.JWT_SECRET || "afiliados-gotaxi-secret-2024";
@@ -21,16 +22,6 @@ function requireAfiliado(req: any, res: any): number | null {
   } catch { res.status(401).json({ error: "invalid_token" }); return null; }
 }
 
-function requireAdmin(req: any, res: any): boolean {
-  const auth = req.headers.authorization;
-  const token = auth?.startsWith("Bearer ") ? auth.slice(7) : null;
-  if (!token) { res.status(401).json({ error: "unauthorized" }); return false; }
-  try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET || "gotaxi-admin-secret") as any;
-    if (payload.papel !== "admin") { res.status(403).json({ error: "forbidden" }); return false; }
-    return true;
-  } catch { res.status(401).json({ error: "invalid_token" }); return false; }
-}
 
 function gerarCodigo(nome: string, userId: number): string {
   const prefix = (nome || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6) || "GO";
@@ -359,7 +350,7 @@ router.get("/relatorio.csv", async (req, res) => {
 // ── ADMIN: GET /api/afiliados/admin/lista ────────────────────────────────────
 router.get("/admin/lista", async (req, res) => {
   try {
-    if (!requireAdmin(req, res)) return;
+    if ((await checkAdmin(req, res)) === null) return;
 
     const rows = (await db.execute(sql`
       SELECT a.*, u.nome, u.email, u.telefone,
@@ -382,7 +373,7 @@ router.get("/admin/lista", async (req, res) => {
 // (mesma lógica do GET /indicados): consulta usuarios via email.
 router.get("/admin/indicacoes", async (req, res) => {
   try {
-    if (!requireAdmin(req, res)) return;
+    if ((await checkAdmin(req, res)) === null) return;
 
     const rows = (await db.execute(sql`
       SELECT ai.id, ai.afiliado_id, ai.nome_indicado, ai.email_indicado,
@@ -413,7 +404,7 @@ router.get("/admin/indicacoes", async (req, res) => {
 // Remove uma indicação específica e suas comissões associadas.
 router.delete("/admin/indicacoes/:id", async (req, res) => {
   try {
-    if (!requireAdmin(req, res)) return;
+    if ((await checkAdmin(req, res)) === null) return;
     const id = Number(req.params.id);
     if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: "id inválido" });
 
@@ -431,7 +422,7 @@ router.delete("/admin/indicacoes/:id", async (req, res) => {
 // ── ADMIN: GET /api/afiliados/admin/saques ───────────────────────────────────
 router.get("/admin/saques", async (req, res) => {
   try {
-    if (!requireAdmin(req, res)) return;
+    if ((await checkAdmin(req, res)) === null) return;
 
     const { status = "pendente" } = req.query;
     const rows = (await db.execute(sql`
@@ -453,7 +444,7 @@ router.get("/admin/saques", async (req, res) => {
 // ── ADMIN: POST /api/afiliados/admin/pagar ───────────────────────────────────
 router.post("/admin/pagar", async (req, res) => {
   try {
-    if (!requireAdmin(req, res)) return;
+    if ((await checkAdmin(req, res)) === null) return;
 
     const { resgate_id, observacao } = req.body;
     if (!resgate_id) return res.status(400).json({ error: "resgate_id obrigatório" });
@@ -476,7 +467,7 @@ router.post("/admin/pagar", async (req, res) => {
 // ── ADMIN: GET/PATCH /api/afiliados/admin/config ─────────────────────────────
 router.get("/admin/config", async (req, res) => {
   try {
-    if (!requireAdmin(req, res)) return;
+    if ((await checkAdmin(req, res)) === null) return;
     const rows = (await db.execute(sql`SELECT * FROM afiliados_config LIMIT 1`)).rows;
     return res.json(rows[0] ?? {});
   } catch (err) { return res.status(500).json({ error: "server_error" }); }
@@ -484,7 +475,7 @@ router.get("/admin/config", async (req, res) => {
 
 router.patch("/admin/config", async (req, res) => {
   try {
-    if (!requireAdmin(req, res)) return;
+    if ((await checkAdmin(req, res)) === null) return;
     const { percentual_comissao, valor_minimo_saque } = req.body;
     await db.execute(sql`
       UPDATE afiliados_config SET
@@ -499,7 +490,7 @@ router.patch("/admin/config", async (req, res) => {
 // ── ADMIN: GET /api/afiliados/admin/relatorio.csv ────────────────────────────
 router.get("/admin/relatorio.csv", async (req, res) => {
   try {
-    if (!requireAdmin(req, res)) return;
+    if ((await checkAdmin(req, res)) === null) return;
 
     const rows = (await db.execute(sql`
       SELECT u.nome, u.email, a.codigo, a.saldo, a.total_indicados, a.total_ganhos, a.status,

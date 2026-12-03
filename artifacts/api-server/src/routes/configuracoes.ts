@@ -2,19 +2,10 @@ import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import jwt from "jsonwebtoken";
+import { checkAdmin } from "../lib/adminAuth";
 
 const router: IRouter = Router();
 
-function requireAdmin(req: any, res: any): boolean {
-  const auth = req.headers.authorization;
-  const token = auth?.startsWith("Bearer ") ? auth.slice(7) : null;
-  if (!token) { res.status(401).json({ error: "unauthorized" }); return false; }
-  try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET || "gotaxi-admin-secret-2024") as any;
-    if (payload.papel !== "admin") { res.status(403).json({ error: "forbidden" }); return false; }
-    return true;
-  } catch { res.status(401).json({ error: "invalid_token" }); return false; }
-}
 
 // GET /api/configuracoes/sistema — retorna todas as configs (público, para páginas legais)
 router.get("/sistema", async (_req, res) => {
@@ -30,7 +21,7 @@ router.get("/sistema", async (_req, res) => {
 
 // GET /api/configuracoes/admin — retorna todas as configs + afiliados_config (admin)
 router.get("/admin", async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const [sysRows, afilRows] = await Promise.all([
       db.execute(sql`SELECT chave, valor FROM configuracoes_sistema`),
@@ -47,7 +38,7 @@ router.get("/admin", async (req, res) => {
 
 // PATCH /api/configuracoes/admin — atualiza configs (admin)
 router.patch("/admin", async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const { sistema, afiliados } = req.body as {
       sistema?: Record<string, string>;

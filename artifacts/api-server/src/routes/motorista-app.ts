@@ -6,7 +6,6 @@ import {
   DESTINO_CHEGADA_KM, DESTINOS_SALVOS_MAX,
 } from "../lib/motoristaDestino";
 import { sql } from "drizzle-orm";
-import jwt from "jsonwebtoken";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
@@ -18,6 +17,7 @@ import { encryptToken, handleEmpresaOauthCallback, isEmpresaOauthState } from ".
 import { normalizarTelefone, telefoneNormalizadoSql } from "../lib/telefone";
 import { gerarComissaoCliente, resolveAfiliadoByCode } from "../lib/comissaoAfiliado";
 import { ensureViagemSchema, fotoMotoristaObrigatoria, liberarTaxasReservadas, normalizarGenero, quitarTaxas, taxasCobradasNaSemana } from "../lib/viagemMulher";
+import { requireAdmin } from "../lib/adminAuth";
 
 const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -31,7 +31,6 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage, limits: { fileSize: 15 * 1024 * 1024 } });
 
-const JWT_SECRET = process.env["JWT_SECRET"] || "gotaxi-admin-secret-2024";
 
 async function resolveClienteComissao(usuarioId?: number | null, email?: string | null, telefone?: string | null) {
   const rows = await db.execute(sql`
@@ -48,17 +47,6 @@ async function resolveClienteComissao(usuarioId?: number | null, email?: string 
   return rows.rows[0] as { id: number; email: string | null; telefone: string | null } | undefined;
 }
 
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith("Bearer ")) { res.status(401).json({ error: "unauthorized" }); return; }
-  try {
-    const payload = jwt.verify(auth.slice(7), JWT_SECRET) as any;
-    if (payload.papel !== "admin") { res.status(403).json({ error: "forbidden" }); return; }
-    next();
-  } catch {
-    res.status(401).json({ error: "invalid_token" });
-  }
-}
 
 async function ensureExtraDocColumns() {
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS doc_antecedentes TEXT`);
@@ -1262,7 +1250,7 @@ router.get("/stats", async (req: Request, res: Response) => {
 });
 
 // ── Admin: GET /admin/motoristas-app ─────────────────────────────────────────
-router.get("/admin/list", async (req: Request, res: Response) => {
+router.get("/admin/list", requireAdmin, async (req: Request, res: Response) => {
   await ensureTable();
   await ensureViagemSchema();
   await ensureMotoristaCategoriasTable();
@@ -1310,7 +1298,7 @@ router.delete("/admin/:id", requireAdmin, async (req: Request, res: Response) =>
 });
 
 // ── Admin: PATCH /admin/aprovar ─────────────────────────────────────────────
-router.patch("/admin/:id/status", async (req: Request, res: Response) => {
+router.patch("/admin/:id/status", requireAdmin, async (req: Request, res: Response) => {
   await ensureTable();
   const { id } = req.params;
   const { status } = req.body;

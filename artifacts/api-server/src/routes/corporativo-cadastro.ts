@@ -3,24 +3,14 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
+import { checkAdmin } from "../lib/adminAuth";
 
 const router: IRouter = Router();
 
 // IMPORTANTE: mesmos defaults usados em routes/admin.ts e routes/afiliados.ts
 // para que tokens emitidos por aqueles módulos validem aqui mesmo sem JWT_SECRET.
 const JWT_SECRET_AFIL = process.env.JWT_SECRET || "afiliados-gotaxi-secret-2024";
-const JWT_SECRET_ADMIN = process.env["JWT_SECRET"] || "gotaxi-admin-secret-2024";
 
-function requireAdmin(req: any, res: any): boolean {
-  const auth = req.headers.authorization;
-  const token = auth?.startsWith("Bearer ") ? auth.slice(7) : null;
-  if (!token) { res.status(401).json({ error: "unauthorized" }); return false; }
-  try {
-    const payload = jwt.verify(token, JWT_SECRET_ADMIN) as any;
-    if (payload.papel !== "admin") { res.status(403).json({ error: "forbidden" }); return false; }
-    return true;
-  } catch { res.status(401).json({ error: "invalid_token" }); return false; }
-}
 
 function getAfiliadoId(req: any): number | null {
   const auth = req.headers.authorization;
@@ -114,7 +104,7 @@ router.post("/cadastrar", async (req, res) => {
 
 // ── GET /api/corporativo-cadastro/admin/list ─────────────────────────────────
 router.get("/admin/list", async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const status = String(req.query.status || "").toLowerCase();
     const where = status && ["pendente", "aprovado", "rejeitado"].includes(status)
@@ -142,7 +132,7 @@ router.get("/admin/list", async (req, res) => {
 // Cria empresa real, ativa módulo "motorista", cria usuário admin do PDV
 // com login = email_empresa e senha gerada (ou enviada no body).
 router.post("/admin/:id/aprovar", async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  if ((await checkAdmin(req, res)) === null) return;
   const id = Number(req.params.id);
   if (!id) return res.status(400).json({ error: "invalid_id" });
 
@@ -260,7 +250,7 @@ router.post("/admin/:id/aprovar", async (req, res) => {
 
 // ── POST /api/corporativo-cadastro/admin/:id/rejeitar ────────────────────────
 router.post("/admin/:id/rejeitar", async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  if ((await checkAdmin(req, res)) === null) return;
   const id = Number(req.params.id);
   if (!id) return res.status(400).json({ error: "invalid_id" });
   try {

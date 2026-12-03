@@ -43,7 +43,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 const inputCls = "w-full bg-input border border-border rounded-lg px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary/50 transition-colors";
 
 export default function Configuracoes() {
-  const { token } = useAuth();
+  const { token, updateToken } = useAuth();
   const [config, setConfig] = useState<Config>({
     taxa_repasse: 3, chave_pix: "", tipo_chave_pix: "aleatoria",
     nome_beneficiario: "", dia_vencimento: 1, hora_vencimento: "18:00",
@@ -90,7 +90,7 @@ export default function Configuracoes() {
     e.preventDefault();
     setSenhaMsg(null);
     if (novaSenha !== confirmaSenha) { setSenhaMsg({ ok: false, text: "As senhas não coincidem." }); return; }
-    if (novaSenha.length < 6) { setSenhaMsg({ ok: false, text: "A nova senha deve ter pelo menos 6 caracteres." }); return; }
+    if (novaSenha.length < 10) { setSenhaMsg({ ok: false, text: "A nova senha deve ter pelo menos 10 caracteres." }); return; }
     setSavingSenha(true);
     try {
       const res = await fetch(`${API}/alterar-senha`, {
@@ -99,6 +99,7 @@ export default function Configuracoes() {
       });
       const data = await res.json();
       if (res.ok) {
+        if (data.token) updateToken(data.token);
         setSenhaMsg({ ok: true, text: "Senha alterada com sucesso!" });
         setSenhaAtual(""); setNovaSenha(""); setConfirmaSenha("");
       } else {

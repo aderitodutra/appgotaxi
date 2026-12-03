@@ -9,10 +9,10 @@ import {
   ensureSosSchema, cnpjValido, somenteDigitos,
   SOS_CATEGORIAS, SOS_PRIORIDADES, SOS_STATUS_RECUPERANDO, SOS_ORIGENS,
 } from "../lib/sos";
+import { checkAdmin } from "../lib/adminAuth";
 
 const router: IRouter = Router();
 const SOS_SECRET = process.env["JWT_SECRET"] || "gotaxi-sos-secret-2024";
-const ADMIN_SECRET = process.env["JWT_SECRET"] || "gotaxi-admin-secret-2024";
 
 router.use(async (_req, res, next) => {
   try { await ensureSosSchema(); next(); }
@@ -34,15 +34,6 @@ function requireCentro(req: Request, res: Response): number | null {
   } catch { res.status(401).json({ error: "invalid_token" }); return null; }
 }
 
-function requireAdmin(req: Request, res: Response): number | null {
-  const token = bearer(req);
-  if (!token) { res.status(401).json({ error: "unauthorized" }); return null; }
-  try {
-    const p = jwt.verify(token, ADMIN_SECRET) as any;
-    if (p.papel !== "admin") { res.status(403).json({ error: "forbidden" }); return null; }
-    return Number(p.id) || 0;
-  } catch { res.status(401).json({ error: "invalid_token" }); return null; }
-}
 
 const txt = (v: unknown, max = 500) => {
   const s = String(v ?? "").trim();
@@ -392,7 +383,7 @@ router.post("/publico/doacoes", async (req, res) => {
 
 // ── Super Admin ──────────────────────────────────────────────────────────────
 router.get("/admin/resumo", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const [r] = await rows(sql`SELECT
       (SELECT COUNT(*) FROM sos_centros WHERE status = 'pendente')::int AS centros_pendentes,
@@ -406,7 +397,7 @@ router.get("/admin/resumo", async (req, res) => {
 });
 
 router.get("/admin/centros", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const status = ["pendente", "aprovado", "bloqueado"].includes(String(req.query.status)) ? String(req.query.status) : null;
     res.json(await rows(sql`SELECT ${CENTRO_PUBLICO},
@@ -419,7 +410,7 @@ router.get("/admin/centros", async (req, res) => {
 });
 
 router.get("/admin/centros/:id", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const cid = Number(req.params.id);
     const [centro] = await rows(sql`SELECT ${CENTRO_PUBLICO} FROM sos_centros WHERE id = ${cid}`);
@@ -431,7 +422,7 @@ router.get("/admin/centros/:id", async (req, res) => {
 });
 
 router.patch("/admin/centros/:id/status", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const status = ["pendente", "aprovado", "bloqueado"].includes(req.body?.status) ? req.body.status : null;
     if (!status) return void res.status(400).json({ error: "status inválido" });
@@ -448,7 +439,7 @@ function periodo(req: Request) {
 }
 
 router.get("/admin/doacoes", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const { de, ate } = periodo(req);
     const tipo = req.query.tipo === "item" || req.query.tipo === "dinheiro" ? String(req.query.tipo) : null;
@@ -462,7 +453,7 @@ router.get("/admin/doacoes", async (req, res) => {
 });
 
 router.patch("/admin/doacoes/:id", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const status = ["informada", "confirmada", "cancelada", "recebida", "nao_recebida"].includes(req.body?.status) ? req.body.status : null;
     if (!status) return void res.status(400).json({ error: "status inválido" });
@@ -473,7 +464,7 @@ router.patch("/admin/doacoes/:id", async (req, res) => {
 });
 
 router.get("/admin/doacoes.csv", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const { de, ate } = periodo(req);
     const lista = await rows(sql`SELECT d.id, d.criado_em, d.tipo, d.valor, d.descricao, d.doador_nome, d.doador_contato, d.origem, d.status,
@@ -492,7 +483,7 @@ router.get("/admin/doacoes.csv", async (req, res) => {
 });
 
 router.get("/admin/distribuicoes", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     res.json(await rows(sql`SELECT d.id, d.centro_id, d.valor::float AS valor, d.observacao, d.criado_em,
       COALESCE(c.nome_fantasia, c.razao_social) AS centro
@@ -501,7 +492,7 @@ router.get("/admin/distribuicoes", async (req, res) => {
 });
 
 router.post("/admin/distribuicoes", async (req, res) => {
-  const adminId = requireAdmin(req, res); if (adminId === null) return;
+  const adminId = (await checkAdmin(req, res)); if (adminId === null) return;
   try {
     const centroId = int(req.body?.centro_id);
     const valor = Number(String(req.body?.valor ?? "").replace(",", "."));
@@ -516,7 +507,7 @@ router.post("/admin/distribuicoes", async (req, res) => {
 });
 
 router.delete("/admin/distribuicoes/:id", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     await db.execute(sql`DELETE FROM sos_distribuicoes WHERE id = ${Number(req.params.id)}`);
     res.json({ ok: true });
@@ -524,12 +515,12 @@ router.delete("/admin/distribuicoes/:id", async (req, res) => {
 });
 
 router.get("/admin/config", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try { res.json(await lerConfigPix()); } catch (e) { falha(res, e); }
 });
 
 router.patch("/admin/config", async (req, res) => {
-  if (requireAdmin(req, res) === null) return;
+  if ((await checkAdmin(req, res)) === null) return;
   try {
     const b = req.body ?? {};
     const pares: [string, string][] = [

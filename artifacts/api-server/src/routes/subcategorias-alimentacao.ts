@@ -2,24 +2,11 @@ import { Router, type IRouter, type Request, type Response, type NextFunction } 
 import { db } from "@workspace/db";
 import { subcategoriasAlimentacaoTable } from "@workspace/db/schema";
 import { eq, asc } from "drizzle-orm";
-import jwt from "jsonwebtoken";
+import { requireAdmin } from "../lib/adminAuth";
 
 const router: IRouter = Router();
-const JWT_SECRET = process.env["JWT_SECRET"] || "gotaxi-admin-secret-2024";
 
 // ── Admin auth middleware (mesmo padrão do admin.ts) ──────────────────────────
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith("Bearer ")) { res.status(401).json({ error: "unauthorized" }); return; }
-  try {
-    const payload = jwt.verify(auth.slice(7), JWT_SECRET) as any;
-    if (payload.papel !== "admin") { res.status(403).json({ error: "forbidden" }); return; }
-    (req as any).adminUser = payload;
-    next();
-  } catch {
-    res.status(401).json({ error: "invalid_token" });
-  }
-}
 
 // ── GET /api/subcategorias-alimentacao (público) ──────────────────────────────
 // Retorna apenas as subcategorias ativas, ordenadas

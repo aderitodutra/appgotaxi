@@ -1,18 +1,17 @@
 import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import jwt from "jsonwebtoken";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { creditWallet } from "../lib/wallet";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { ensureViagemSchema, liberarTaxasReservadas, registrarTaxaCancelamento } from "../lib/viagemMulher";
 import { broadcastToEmpresa } from "./pdv";
+import { requireAdmin } from "../lib/adminAuth";
 
 const router: IRouter = Router();
 const BETA = { beta: true };
 const METHODS = ["pix", "card", "wallet"] as const;
 type Method = typeof METHODS[number];
-const JWT_SECRET = process.env.JWT_SECRET || "gotaxi-admin-secret-2024";
 
 function secretKey() {
   const secret = process.env.SESSION_SECRET;
@@ -48,11 +47,6 @@ async function requirePartner(req: Request, res: Response, next: NextFunction) {
   const rows = await db.execute(sql`SELECT id, empresa_id FROM usuarios WHERE id = ${Number(match[1])} AND empresa_id = ${Number(match[2])} AND papel IN ('parceiro', 'admin') AND ativo = true LIMIT 1`);
   if (!rows.rows[0]) { res.status(403).json({ error: "forbidden" }); return; }
   (req as any).empresaId = Number(match[2]); next();
-}
-function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  const token = req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7) : "";
-  try { const p = jwt.verify(token, JWT_SECRET) as any; if (p.papel !== "admin") throw new Error(); (req as any).admin = p; next(); }
-  catch { res.status(401).json({ error: "unauthorized" }); }
 }
 function missingCredentials(res: Response) { res.status(503).json({ error: "mercado_pago_not_configured", message: "Configure e ative as credenciais do Mercado Pago no Super Admin.", ...BETA }); }
 class MercadoPagoApiError extends Error {

@@ -2,7 +2,6 @@ import { Router, type IRouter, type Request, type Response, type NextFunction } 
 import { db } from "@workspace/db";
 import { usuariosTable, empresasTable } from "@workspace/db/schema";
 import { eq, sql } from "drizzle-orm";
-import jwt from "jsonwebtoken";
 import { ensurePushTables } from "../lib/ensurePushTables";
 import { ensureTreinamentoVideosTable, youtubeIdFromUrl } from "../lib/treinamentoVideos";
 import { uploadImageToGCS } from "../lib/uploadImage";
@@ -10,37 +9,37 @@ import multer from "multer";
 import { ensureViagemSchema, normalizarGenero } from "../lib/viagemMulher";
 import path from "path";
 import fs from "fs/promises";
+import { requireAdmin, signAdminToken, isAllowedAdminEmail, loginLockedMinutes, registerLoginFailure, clearLoginFailures } from "../lib/adminAuth";
 
 const router: IRouter = Router();
-const JWT_SECRET = process.env["JWT_SECRET"] || "gotaxi-admin-secret-2024";
 
 // ── Auth middleware ────────────────────────────────────────────────────────────
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith("Bearer ")) { res.status(401).json({ error: "unauthorized" }); return; }
-  try {
-    const payload = jwt.verify(auth.slice(7), JWT_SECRET) as any;
-    if (payload.papel !== "admin") { res.status(403).json({ error: "forbidden" }); return; }
-    (req as any).adminUser = payload;
-    next();
-  } catch {
-    res.status(401).json({ error: "invalid_token" });
-  }
-}
 
 
 // ── POST /api/admin/login ─────────────────────────────────────────────────────
 router.post("/login", async (req, res) => {
   try {
-    const { email, senha } = req.body;
-    const [user] = await db.select().from(usuariosTable).where(eq(usuariosTable.email, email)).limit(1);
-    if (!user) return res.status(401).json({ error: "invalid_credentials" });
-    // simple password check (bcrypt would be used in production)
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const senha = String(req.body?.senha || "");
+    if (!email || !senha) return res.status(400).json({ error: "invalid_credentials" });
+    const locked = loginLockedMinutes(req, email);
+    if (locked) return res.status(429).json({ error: "too_many_attempts", message: `Muitas tentativas. Tente de novo em ${locked} min.` });
+    const [user] = await db.select().from(usuariosTable).where(sql`LOWER(TRIM(${usuariosTable.email})) = ${email}`).limit(1);
     const bcrypt = await import("bcryptjs");
-    const ok = await bcrypt.compare(senha, user.senhaHash);
-    if (!ok) return res.status(401).json({ error: "invalid_credentials" });
-    if (user.papel !== "admin") return res.status(403).json({ error: "not_admin" });
-    const token = jwt.sign({ id: user.id, nome: user.nome, email: user.email, papel: user.papel }, JWT_SECRET, { expiresIn: "24h" });
+    const ok = !!user && String(user.senhaHash || "").startsWith("$2") && await bcrypt.compare(senha, user.senhaHash);
+    if (!user || !ok) {
+      registerLoginFailure(req, email);
+      console.warn(`[admin-login] falha email=${email} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
+      return res.status(401).json({ error: "invalid_credentials" });
+    }
+    if (user.papel !== "admin" || (user as any).ativo === false || !isAllowedAdminEmail(user.email)) {
+      registerLoginFailure(req, email);
+      console.warn(`[admin-login] bloqueado (nao e super admin) email=${email} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
+      return res.status(403).json({ error: "not_admin" });
+    }
+    clearLoginFailures(req, email);
+    console.log(`[admin-login] ok id=${user.id} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
+    const token = signAdminToken(user);
     return res.json({ token, user: { id: user.id, nome: user.nome, email: user.email, papel: user.papel } });
   } catch (err) {
     console.error(err);
@@ -84,7 +83,7 @@ router.patch("/alterar-senha", requireAdmin, async (req, res) => {
     const adminUser = (req as any).adminUser;
     const { senhaAtual, novaSenha } = req.body;
     if (!senhaAtual || !novaSenha) return res.status(400).json({ error: "bad_request", message: "senhaAtual e novaSenha são obrigatórios" });
-    if (novaSenha.length < 6) return res.status(400).json({ error: "bad_request", message: "A nova senha deve ter pelo menos 6 caracteres" });
+    if (String(novaSenha).length < 10) return res.status(400).json({ error: "bad_request", message: "A nova senha deve ter pelo menos 10 caracteres" });
     const [user] = await db.select().from(usuariosTable).where(eq(usuariosTable.id, adminUser.id)).limit(1);
     if (!user) return res.status(404).json({ error: "not_found" });
     const bcrypt = await import("bcryptjs");
@@ -92,7 +91,7 @@ router.patch("/alterar-senha", requireAdmin, async (req, res) => {
     if (!ok) return res.status(401).json({ error: "senha_incorreta", message: "Senha atual incorreta" });
     const novoHash = await bcrypt.hash(novaSenha, 10);
     await db.execute(`UPDATE usuarios SET senha_hash = '${novoHash}' WHERE id = ${adminUser.id}`);
-    return res.json({ ok: true, message: "Senha alterada com sucesso" });
+    return res.json({ ok: true, message: "Senha alterada com sucesso", token: signAdminToken({ ...user, senhaHash: novoHash }) });
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
 
@@ -1003,7 +1002,7 @@ router.get("/motivos-cancelamento", async (req: Request, res: Response) => {
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
 
-router.post("/motivos-cancelamento", async (req: Request, res: Response) => {
+router.post("/motivos-cancelamento", requireAdmin, async (req: Request, res: Response) => {
   try {
     const { texto } = req.body;
     if (!texto?.trim()) return res.status(400).json({ error: "texto_required" });
@@ -1012,7 +1011,7 @@ router.post("/motivos-cancelamento", async (req: Request, res: Response) => {
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
 
-router.put("/motivos-cancelamento/:id", async (req: Request, res: Response) => {
+router.put("/motivos-cancelamento/:id", requireAdmin, async (req: Request, res: Response) => {
   try {
     const { texto, ativo } = req.body;
     const parts: string[] = [];
@@ -1024,7 +1023,7 @@ router.put("/motivos-cancelamento/:id", async (req: Request, res: Response) => {
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
 
-router.delete("/motivos-cancelamento/:id", async (req: Request, res: Response) => {
+router.delete("/motivos-cancelamento/:id", requireAdmin, async (req: Request, res: Response) => {
   try {
     await db.execute(`DELETE FROM motivos_cancelamento WHERE id = ${Number(req.params.id)}`);
     return res.json({ ok: true });

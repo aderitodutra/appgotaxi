@@ -1,23 +1,10 @@
 import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import jwt from "jsonwebtoken";
+import { requireAdmin } from "../lib/adminAuth";
 
 const router: IRouter = Router();
-const JWT_SECRET = process.env["JWT_SECRET"] || "gotaxi-admin-secret-2024";
 
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith("Bearer ")) { res.status(401).json({ error: "unauthorized" }); return; }
-  try {
-    const payload = jwt.verify(auth.slice(7), JWT_SECRET) as any;
-    if (payload.papel !== "admin") { res.status(403).json({ error: "forbidden" }); return; }
-    (req as any).adminUser = payload;
-    next();
-  } catch {
-    res.status(401).json({ error: "invalid_token" });
-  }
-}
 
 async function ensureColumns() {
   await db.execute(sql`ALTER TABLE rotas ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ativo'`);
