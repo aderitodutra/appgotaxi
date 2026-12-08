@@ -63,9 +63,11 @@ interface PlaceSugestao {
   lng?: number;
 }
 
+// Tarifa mínima cobre os primeiros KM_FRANQUIA km; cada km além disso soma taxa_por_km.
+const KM_FRANQUIA = 2.5;
 function calcPrecoCategoria(cat: Categoria, km: number): number {
-  if (km <= 3) return Number(cat.taxa_minima);
-  return Math.round(cat.taxa_por_km * km * 100) / 100;
+  const extra = Math.max(0, km - KM_FRANQUIA) * Number(cat.taxa_por_km);
+  return Math.round((Number(cat.taxa_minima) + extra) * 100) / 100;
 }
 
 const CATEGORIA_ICONES: Record<string, "navigation" | "star" | "award"> = {
@@ -1323,9 +1325,9 @@ export default function ClienteMotorista() {
                     R$ {p.toFixed(2)}
                   </Text>
                   <Text style={[styles.tipoTempo, { color: sel ? "rgba(255,255,255,0.7)" : colors.textMuted, fontFamily: "Inter_400Regular" }]}>
-                    {distanciaCobradaKm <= 3
+                    {distanciaCobradaKm <= KM_FRANQUIA
                       ? `Tarifa mínima: R$ ${cat.taxa_minima.toFixed(2)} total`
-                      : `R$ ${cat.taxa_por_km.toFixed(2)}/km`}
+                      : `Mínima + R$ ${cat.taxa_por_km.toFixed(2)}/km após ${KM_FRANQUIA} km`}
                   </Text>
                 </Pressable>
               );
