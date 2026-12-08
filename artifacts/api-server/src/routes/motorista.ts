@@ -65,6 +65,12 @@ router.get("/categorias", async (_req, res) => {
   }
 });
 
+// Tarifa mínima cobre os primeiros KM_FRANQUIA km; cada km além disso soma taxa_por_km.
+const KM_FRANQUIA = 2.5;
+function precoCorrida(tariff: { taxa_minima: unknown; taxa_por_km: unknown }, km: number): number {
+  return Number(tariff.taxa_minima) + Math.max(0, km - KM_FRANQUIA) * Number(tariff.taxa_por_km);
+}
+
 function estimaEspera(tipo: string): number {
   return tipo === "premium" ? 8 : tipo === "conforto" ? 5 : 3;
 }
@@ -113,7 +119,7 @@ router.post("/estimativa", async (req, res) => {
     `);
     const pickupKm = Math.max(0, Number((nearestRows.rows[0] as any)?.distancia_motorista_km ?? 0));
     const km = Math.round((tripKm + pickupKm) * 100) / 100;
-    const price = km <= 3 ? Number(tariff.taxa_minima) : Number(tariff.taxa_por_km) * km;
+    const price = precoCorrida(tariff, km);
     return res.json({
       distancia_viagem_km: tripKm,
       distancia_cobrada_km: km,
@@ -226,9 +232,7 @@ router.post("/solicitar", async (req, res) => {
       return res.status(409).json({ error: "no_driver_available", message: "Nenhum motorista disponível para esta categoria e forma de pagamento" });
     }
     const km = Math.round((tripKm + pickupKm) * 100) / 100;
-    const serverPrice = km <= 3
-      ? Number(tariff.taxa_minima)
-      : Number(tariff.taxa_por_km) * km;
+    const serverPrice = precoCorrida(tariff, km);
     const valorFinal = Math.round(serverPrice * 100) / 100;
 
     // Persist authenticated ownership so a later payment intent cannot be staged by another customer.
