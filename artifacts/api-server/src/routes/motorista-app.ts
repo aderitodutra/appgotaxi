@@ -1655,7 +1655,7 @@ router.post("/corrida/:id/finalizar", async (req: Request, res: Response) => {
     } catch (error) {
       await db.transaction(async tx => {
         await tx.execute(sql`UPDATE corridas_solicitadas SET status = 'em_andamento' WHERE id = ${Number(req.params.id)} AND motorista_id = ${motoristaId} AND status = 'finalizando_pagamento'`);
-        await tx.execute(sql`UPDATE corridas SET status = 'em_andamento' WHERE id = ${reserved.corrida_id} AND status = 'finalizando_pagamento'`);
+        await tx.execute(sql`UPDATE corridas SET status = 'chegou_destino' WHERE id = ${reserved.corrida_id} AND status = 'finalizando_pagamento'`);
       });
       if (error instanceof Error && ["payment_rejected", "payment_pending"].includes(error.message)) {
         res.status(409).json({ error: error.message, paymentStatus: error.message === "payment_rejected" ? "rejected" : "pending" }); return;
@@ -1690,7 +1690,7 @@ router.post("/corrida/:id/finalizar", async (req: Request, res: Response) => {
     if (finalized?.paymentBlocked) {
       await db.transaction(async tx => {
         await tx.execute(sql`UPDATE corridas_solicitadas SET status = 'em_andamento' WHERE id = ${Number(req.params.id)} AND motorista_id = ${motoristaId} AND status = 'finalizando_pagamento'`);
-        await tx.execute(sql`UPDATE corridas SET status = 'em_andamento' WHERE id = ${reserved.corrida_id} AND status = 'finalizando_pagamento'`);
+        await tx.execute(sql`UPDATE corridas SET status = 'chegou_destino' WHERE id = ${reserved.corrida_id} AND status = 'finalizando_pagamento'`);
       });
       res.status(409).json({ error: finalized.paymentBlocked === "rejected" ? "payment_rejected" : "payment_pending", paymentStatus: finalized.paymentBlocked });
       return;
