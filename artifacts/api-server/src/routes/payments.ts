@@ -3,6 +3,7 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { creditWallet } from "../lib/wallet";
+import { divisaoCarteira } from "../lib/divisaoCarteira";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { ensureViagemSchema, liberarTaxasReservadas, registrarTaxaCancelamento } from "../lib/viagemMulher";
 import { broadcastToEmpresa } from "./pdv";
@@ -240,11 +241,11 @@ export async function settleServiceEarning(module: "motorista" | "entrega", refe
     const transaction = transactionId ? await tx.execute(sql`SELECT payment_source, platform_fee_cents, metadata, gross_amount_cents FROM payment_transactions WHERE id = ${transactionId} FOR UPDATE`) : null;
     const transactionRow = transaction?.rows[0] as any;
     let feeCents = Number(transactionRow?.platform_fee_cents ?? 0);
-    if (transactionRow?.payment_source === "wallet" && transactionRow?.metadata?.internalCommission !== true) {
-      const percentage = Math.min(100, Math.max(0, Number(row.percentual_repasse ?? 0)));
-      feeCents = Math.min(Number(transactionRow.gross_amount_cents), Math.round(Number(transactionRow.gross_amount_cents) * percentage / 100));
+    if (transactionRow?.payment_source === "wallet") {
+      const split = divisaoCarteira(Number(transactionRow.gross_amount_cents), transactionRow?.metadata?.internalCommissionPercent ?? row.percentual_repasse);
+      feeCents = split.feeCents;
       await tx.execute(sql`UPDATE payment_transactions SET platform_fee_cents = ${feeCents},
-        metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ internalCommission: true, internalCommissionLegacyFallback: true, internalCommissionPercent: percentage, internalCommissionFeeCents: feeCents })}::jsonb,
+        metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ internalCommission: true, appFeeCents: split.appCents, mercadoPagoFeeCents: split.mercadoPagoCents, profissionalCents: split.profissionalCents })}::jsonb,
         updated_at = NOW() WHERE id = ${transactionId}`);
     }
     const net = amount - feeCents / 100;
