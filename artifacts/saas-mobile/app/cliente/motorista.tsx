@@ -189,7 +189,7 @@ export default function ClienteMotorista() {
   const topPadding = insets.top;
 
   useEffect(() => {
-    if (customer?.formaPagamento && customer.formaPagamento !== "pix_app") {
+    if (customer?.formaPagamento) {
       setPagamento(
         customer.formaPagamento === "pix" || customer.formaPagamento === "pix_direto"
           ? "pix_direto"
@@ -213,7 +213,7 @@ export default function ClienteMotorista() {
         setPaymentOptions(options);
         setPagamento(current => {
           const isDirect = current === "dinheiro" || current === "pix_direto" || current === "maquininha";
-          if ((isDirect && options.receber_direto) || (current === "card_app" && options.mercado_pago) || (current === "wallet" && options.carteira)) return current;
+          if ((isDirect && options.receber_direto) || ((current === "pix_app" || current === "card_app") && options.mercado_pago) || (current === "wallet" && options.carteira)) return current;
           if (options.carteira) return "wallet";
           if (options.receber_direto) return "dinheiro";
           if (options.mercado_pago) return "card_app";
