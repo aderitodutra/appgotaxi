@@ -343,7 +343,10 @@ export default function CorridaAtiva() {
   const [aguardandoPagamento, setAguardandoPagamento] = useState(false);
   const [pixApp, setPixApp] = useState<string | null>(null);
 
+  const finalizandoRef = useRef(false);
   const finalizarCorrida = async (silencioso: boolean) => {
+    if (finalizandoRef.current) return;
+    finalizandoRef.current = true;
     try {
       const res = await fetch(`${API_BASE}/motorista-app/corrida/${corridaId}/finalizar`, {
         method: "POST",
@@ -368,6 +371,8 @@ export default function CorridaAtiva() {
       }
     } catch {
       if (!silencioso) Alert.alert("Erro", "Falha de conexão.");
+    } finally {
+      finalizandoRef.current = false;
     }
   };
   const finalizarCorridaRef = useRef(finalizarCorrida);
@@ -558,19 +563,21 @@ export default function CorridaAtiva() {
 
         {aguardandoPagamento && (
           <View style={s.pixCard}>
-            <View style={s.pixCardHeader}>
-              <Text style={s.pixCardTitle}>⌛ Aguardando pagamento do passageiro</Text>
-              <Text style={s.pixCardSub}>
-                {pixApp
-                  ? "O passageiro pode pagar pelo app ou ler este QR Code. A corrida finaliza sozinha quando o Pix for pago."
-                  : "A corrida finaliza sozinha quando o pagamento for confirmado."}
-              </Text>
-            </View>
-            {pixApp && (
-              <View style={[s.pixQrWrap, { alignSelf: "center" }]}>
-                <QRCode value={pixApp} size={180} backgroundColor="#fff" />
+            <View style={s.pixCardBody}>
+              {pixApp && (
+                <View style={s.pixQrWrap}>
+                  <QRCode value={pixApp} size={110} backgroundColor="#fff" />
+                </View>
+              )}
+              <View style={s.pixCardInfo}>
+                <Text style={s.pixCardTitle}>⌛ Aguardando pagamento</Text>
+                <Text style={s.pixCardSub}>
+                  {pixApp
+                    ? "O passageiro pode pagar pelo app ou ler este QR Code. A corrida finaliza sozinha quando o Pix for pago."
+                    : "A corrida finaliza sozinha quando o pagamento for confirmado."}
+                </Text>
               </View>
-            )}
+            </View>
           </View>
         )}
 
