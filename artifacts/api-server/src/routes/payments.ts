@@ -238,7 +238,7 @@ export async function settleServiceEarning(module: "motorista" | "entrega", refe
     const row = source.rows[0] as any;
     if (!row) throw new Error("service_professional_not_found");
     const amount = Number(row.amount) || 0;
-    const transaction = transactionId ? await tx.execute(sql`SELECT payment_source, platform_fee_cents, metadata, gross_amount_cents FROM payment_transactions WHERE id = ${transactionId} FOR UPDATE`) : null;
+    const transaction = transactionId ? await tx.execute(sql`SELECT payment_source, method, platform_fee_cents, metadata, gross_amount_cents FROM payment_transactions WHERE id = ${transactionId} FOR UPDATE`) : null;
     const transactionRow = transaction?.rows[0] as any;
     let feeCents = Number(transactionRow?.platform_fee_cents ?? 0);
     if (transactionRow?.payment_source === "wallet") {
@@ -251,7 +251,7 @@ export async function settleServiceEarning(module: "motorista" | "entrega", refe
     let mercadoPagoCents = 0;
     if (transactionRow?.payment_source === "mercado_pago") {
       // Cartão: o split já enviou platform_fee_cents (taxa do app) à GoTaxi; o Mercado Pago desconta a taxa dele do motorista.
-      mercadoPagoCents = divisaoServico(Number(transactionRow.gross_amount_cents), "mercado_pago", 0).mercadoPagoCents;
+      mercadoPagoCents = divisaoServico(Number(transactionRow.gross_amount_cents), "mercado_pago", 0, transactionRow.method).mercadoPagoCents;
       await tx.execute(sql`UPDATE payment_transactions SET
         metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ appFeeCents: feeCents, mercadoPagoFeeCents: mercadoPagoCents, profissionalCents: Number(transactionRow.gross_amount_cents) - feeCents - mercadoPagoCents })}::jsonb,
         updated_at = NOW() WHERE id = ${transactionId}`);
