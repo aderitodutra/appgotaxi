@@ -43,12 +43,9 @@ function buildHtml(opts: {
   extraMarkers: Array<LatLng & { color?: string; icon?: string }>;
 }): string {
   const center = opts.driverLocation || opts.origin || { lat: -23.5505, lng: -46.6333 };
-  const tileUrl = opts.isDark
-    ? "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-    : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-  const attribution = opts.isDark
-    ? "© OpenStreetMap © CARTO"
-    : "© OpenStreetMap";
+  // CARTO passou a exigir chave; o modo escuro inverte as cores do OpenStreetMap.
+  const tileUrl = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  const attribution = "© OpenStreetMap";
 
   const markersJson = JSON.stringify([
     ...(opts.origin ? [{ lat: opts.origin.lat, lng: opts.origin.lng, color: "#22C55E", letter: "A", label: opts.origin.label || "Origem" }] : []),
@@ -75,6 +72,7 @@ function buildHtml(opts: {
 html, body, #map { width:100%; height:100%; overflow:hidden; background:${opts.isDark ? "#1a1a2e" : "#e8e8e8"}; }
 .leaflet-control-attribution { display:none; }
 .leaflet-control-zoom { display:none; }
+${opts.isDark ? ".leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9); }" : ""}
 </style>
 </head>
 <body>
