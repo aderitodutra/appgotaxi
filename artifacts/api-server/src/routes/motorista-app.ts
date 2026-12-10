@@ -413,7 +413,7 @@ export async function upsertRepasseSemana(profissionalId: number, tipoProfission
       const rAll = await db.execute(sql`
         SELECT
           COALESCE(SUM(CASE WHEN pedido_pdv_id IS NULL AND COALESCE(tipo_servico,'') <> 'delivery'
-                             AND COALESCE(payment_source, 'direto') <> 'wallet'
+                             AND COALESCE(payment_source, 'direto') NOT IN ('wallet', 'mercado_pago')
                             THEN valor_estimado ELSE 0 END), 0) AS taxavel,
           COALESCE(SUM(valor_estimado), 0) AS total_entrega
         FROM entregas_solicitadas
@@ -440,7 +440,7 @@ export async function upsertRepasseSemana(profissionalId: number, tipoProfission
     } else {
       const r = await db.execute(sql`
         SELECT COALESCE(SUM(valor_estimado), 0) AS total,
-               COALESCE(SUM(CASE WHEN COALESCE(payment_source, 'direto') = 'wallet' THEN valor_estimado ELSE 0 END), 0) AS carteira
+               COALESCE(SUM(CASE WHEN COALESCE(payment_source, 'direto') IN ('wallet', 'mercado_pago') THEN valor_estimado ELSE 0 END), 0) AS pago_app
         FROM corridas_solicitadas
         WHERE status = 'finalizada'
           AND motorista_id = ${profissionalId}
@@ -450,16 +450,16 @@ export async function upsertRepasseSemana(profissionalId: number, tipoProfission
       totalGanhos  = Number((r.rows[0] as any)?.total ?? 0);
       // Taxas de cancelamento recebidas em nome de outro motorista: repasse integral, sem os 3%.
       taxasCancelamento = await taxasCobradasNaSemana(profissionalId, semanaInicio, semanaFim);
-      // Corridas pagas com Carteira já tiveram a taxa descontada no saldo; não entram no repasse semanal.
-      const totalCarteira = Number((r.rows[0] as any)?.carteira ?? 0);
-      const taxasEmCarteira = Number(((await db.execute(sql`
+      // Corridas pagas pelo app (Carteira ou cartão Mercado Pago) já descontaram a taxa; não entram no repasse semanal.
+      const totalPagoApp = Number((r.rows[0] as any)?.pago_app ?? 0);
+      const taxasPagoApp = Number(((await db.execute(sql`
         SELECT COALESCE(SUM(t.valor), 0) AS total
         FROM taxas_cancelamento t
         JOIN corridas_solicitadas cs ON cs.corrida_id = t.cobrada_corrida_id AND cs.motorista_id = ${profissionalId}
-        WHERE t.status = 'paga' AND cs.status = 'finalizada' AND COALESCE(cs.payment_source, 'direto') = 'wallet'
+        WHERE t.status = 'paga' AND cs.status = 'finalizada' AND COALESCE(cs.payment_source, 'direto') IN ('wallet', 'mercado_pago')
           AND cs.criado_em >= ${semanaInicio}::date AND cs.criado_em < (${semanaFim}::date + INTERVAL '1 day')
       `)).rows[0] as any)?.total ?? 0);
-      totalTaxavel = Math.max(0, totalGanhos - totalCarteira - (taxasCancelamento - taxasEmCarteira));
+      totalTaxavel = Math.max(0, totalGanhos - totalPagoApp - (taxasCancelamento - taxasPagoApp));
     }
   } catch (e) {
     console.error("upsertRepasseSemana sum error:", e);
