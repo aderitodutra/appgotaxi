@@ -55,6 +55,7 @@ export default function ConfiguracoesSistema() {
     taxa_cancelamento_valor: "0",
     taxa_cancelamento_minutos: "2",
     foto_motorista_obrigatoria: "0",
+    carteira_servicos_ativa: "1",
   });
   const [afiliados, setAfiliados] = useState({ percentual_comissao: 10, valor_minimo_saque: 50 });
   const [showPreview, setShowPreview] = useState(false);
@@ -473,6 +474,23 @@ export default function ConfiguracoesSistema() {
                 className="w-4 h-4"
               />
               Bloquear no servidor motoristas sem foto
+            </label>
+          </div>
+
+          <div className="bg-white border border-gray-100 rounded-2xl shadow-sm p-6">
+            <h2 className="font-semibold text-gray-900 mb-1">Pagamento com Carteira</h2>
+            <p className="text-sm text-muted-foreground mb-4">
+              Na Carteira o dinheiro fica na conta Mercado Pago da GoTaxi e não tem split automático para o motorista.
+              Desligado, o cliente não pode pagar corridas e entregas com a Carteira.
+            </p>
+            <label className="flex items-center gap-3 text-sm">
+              <input
+                type="checkbox"
+                checked={!["0", "false"].includes(String(sistema.carteira_servicos_ativa))}
+                onChange={e => setSistema(s => ({ ...s, carteira_servicos_ativa: e.target.checked ? "1" : "0" }))}
+                className="w-4 h-4"
+              />
+              Aceitar Carteira em corridas e entregas
             </label>
           </div>
         </div>

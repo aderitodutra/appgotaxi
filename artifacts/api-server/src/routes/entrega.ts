@@ -4,6 +4,7 @@ import { entregasTable } from "@workspace/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { requireAdmin } from "../lib/adminAuth";
+import { carteiraServicosAtiva } from "../lib/viagemMulher";
 
 const router: IRouter = Router();
 
@@ -85,6 +86,9 @@ router.post("/entregas", async (req, res) => {
     const paymentSource = rawPaymentSource === "carteira" ? "wallet" : rawPaymentSource;
     if (!["direto", "mercado_pago", "wallet"].includes(paymentSource)) {
       return res.status(400).json({ error: "payment_source_invalido", message: "payment_source deve ser direto, mercado_pago ou wallet" });
+    }
+    if (paymentSource === "wallet" && !(await carteiraServicosAtiva())) {
+      return res.status(403).json({ error: "wallet_disabled", message: "Pagamento com Carteira está desativado. Escolha outra forma de pagamento." });
     }
     await db.execute(sql`ALTER TABLE entregas ADD COLUMN IF NOT EXISTS customer_id INTEGER`);
     const owner = customerIdFromRequest(req);
