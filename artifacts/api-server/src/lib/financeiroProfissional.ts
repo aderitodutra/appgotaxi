@@ -1,6 +1,6 @@
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { TAXA_MERCADO_PAGO_CARTAO_PCT, TAXA_MERCADO_PAGO_CARTEIRA_PCT } from "./divisaoCarteira";
+import { TAXA_MERCADO_PAGO_CARTAO_PCT, TAXA_MERCADO_PAGO_CARTEIRA_PCT, TAXA_MERCADO_PAGO_PIX_PCT } from "./divisaoCarteira";
 
 export const CATEGORIAS_DESPESA = ["combustivel", "manutencao", "outras"] as const;
 export type CategoriaDespesa = typeof CATEGORIAS_DESPESA[number];
@@ -70,13 +70,13 @@ export async function calcularFinanceiro(motoristaId: number, de: string, ate: s
   const taxavel = isEntregador
     ? await somar(sql`SELECT COALESCE(SUM(valor_estimado), 0) AS total, COUNT(*) AS qtd,
           COALESCE(SUM(CASE COALESCE(payment_source, 'direto') WHEN 'wallet' THEN valor_estimado * ${TAXA_MERCADO_PAGO_CARTEIRA_PCT} / 100
-            WHEN 'mercado_pago' THEN valor_estimado * ${TAXA_MERCADO_PAGO_CARTAO_PCT} / 100 ELSE 0 END), 0) AS taxa_mp FROM entregas_solicitadas
+            WHEN 'mercado_pago' THEN valor_estimado * (CASE WHEN forma_pagamento = 'pix' THEN ${TAXA_MERCADO_PAGO_PIX_PCT} ELSE ${TAXA_MERCADO_PAGO_CARTAO_PCT} END) / 100 ELSE 0 END), 0) AS taxa_mp FROM entregas_solicitadas
         WHERE status = 'finalizada' AND profissional_id = ${motoristaId} AND pedido_pdv_id IS NULL
           AND COALESCE(tipo_servico, '') <> 'delivery'
           AND criado_em >= ${de}::date AND criado_em < ${ate}::date + 1`)
     : await somar(sql`SELECT COALESCE(SUM(valor_estimado), 0) AS total, COUNT(*) AS qtd,
           COALESCE(SUM(CASE COALESCE(payment_source, 'direto') WHEN 'wallet' THEN valor_estimado * ${TAXA_MERCADO_PAGO_CARTEIRA_PCT} / 100
-            WHEN 'mercado_pago' THEN valor_estimado * ${TAXA_MERCADO_PAGO_CARTAO_PCT} / 100 ELSE 0 END), 0) AS taxa_mp FROM corridas_solicitadas
+            WHEN 'mercado_pago' THEN valor_estimado * (CASE WHEN forma_pagamento = 'pix' THEN ${TAXA_MERCADO_PAGO_PIX_PCT} ELSE ${TAXA_MERCADO_PAGO_CARTAO_PCT} END) / 100 ELSE 0 END), 0) AS taxa_mp FROM corridas_solicitadas
         WHERE status = 'finalizada' AND motorista_id = ${motoristaId}
           AND criado_em >= ${de}::date AND criado_em < ${ate}::date + 1`);
   const pdv = await somar(sql`SELECT COALESCE(SUM(COALESCE(NULLIF(p.taxa_entrega, 0), c.taxa_minima, c.taxa_fixa, 0)), 0) AS total, COUNT(*) AS qtd
