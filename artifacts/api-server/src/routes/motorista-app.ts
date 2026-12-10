@@ -388,11 +388,12 @@ async function checkAutoBlock(profissionalId: number) {
       WHERE profissional_id = ${profissionalId}
         AND semana_inicio = ${semanaPassada}
         AND status = 'pendente'
+        AND valor_repasse > 0
       LIMIT 1
     `);
     if (unpaid.rows.length > 0) {
       await db.execute(sql`UPDATE motoristas_app SET status_repasse = 'bloqueado' WHERE id = ${profissionalId}`);
-      await db.execute(sql`UPDATE repasses_pro SET status = 'bloqueado' WHERE profissional_id = ${profissionalId} AND semana_inicio = ${semanaPassada} AND status = 'pendente'`);
+      await db.execute(sql`UPDATE repasses_pro SET status = 'bloqueado' WHERE profissional_id = ${profissionalId} AND semana_inicio = ${semanaPassada} AND status = 'pendente' AND valor_repasse > 0`);
     }
   } catch (_) {}
 }

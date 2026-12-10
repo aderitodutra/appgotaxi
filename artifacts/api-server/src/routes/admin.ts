@@ -844,7 +844,7 @@ router.get("/repasses/pro", requireAdmin, async (req, res) => {
     // Auto-block past-due ones
     const lastMonday = new Date(monday); lastMonday.setDate(monday.getDate() - 7);
     const semanaPassada = lastMonday.toISOString().split("T")[0];
-    await db.execute(`UPDATE repasses_pro SET status = 'bloqueado' WHERE semana_inicio = '${semanaPassada}' AND status = 'pendente'`);
+    await db.execute(`UPDATE repasses_pro SET status = 'bloqueado' WHERE semana_inicio = '${semanaPassada}' AND status = 'pendente' AND valor_repasse > 0`);
     await db.execute(`
       UPDATE motoristas_app SET status_repasse = 'bloqueado'
       WHERE id IN (SELECT profissional_id FROM repasses_pro WHERE semana_inicio = '${semanaPassada}' AND status = 'bloqueado')
