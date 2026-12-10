@@ -180,7 +180,7 @@ export default function ProGanhos() {
         {/* Saldo */}
         <View style={[styles.saldoCard, { borderColor: cor + "44" }]}>
           <Text style={styles.saldoLabel}>Saldo disponível para saque</Text>
-          <Text style={[styles.saldoVal, { color: cor }]}>{fmtBRL(proUser.saldo || 0)}</Text>
+          <Text style={[styles.saldoVal, { color: cor }]}>{fmtBRL(Number(stats?.saldo ?? proUser.saldo ?? 0))}</Text>
           <Text style={styles.saldoSub}>Você fica com {meuPct}% dos seus ganhos</Text>
         </View>
 
@@ -280,6 +280,7 @@ export default function ProGanhos() {
             { label: "Valor total do serviço", val: "100%", color: "#FFF" },
             { label: `(-) Taxa GoTaxi`, val: `-${taxaPct}%`, color: "#EF4444" },
             { label: "= Você recebe", val: `${meuPct}%`, color: cor, bold: true },
+            { label: "Pago com Carteira (-1% Mercado Pago)", val: `${meuPct - 1}%`, color: cor },
           ].map((row, i) => (
             <View key={i} style={[styles.repasseRow, row.bold && styles.repasseRowTotal]}>
               <Text style={[styles.repasseRowLabel, row.bold && { fontWeight: "700", color: row.color }]}>{row.label}</Text>
@@ -294,7 +295,7 @@ export default function ProGanhos() {
             <Text style={styles.histTitle}>Histórico de {jobLabel.toLowerCase()}</Text>
             {historico.slice(0, 30).map((item: any, i: number) => {
               const bruto = Number(item.valor || item.valor_bruto || 0);
-              const liquido = +(bruto * meuPct / 100).toFixed(2);
+              const liquido = item.valor_liquido != null ? +Number(item.valor_liquido).toFixed(2) : +(bruto * meuPct / 100).toFixed(2);
               return (
                 <View key={i} style={styles.histItem}>
                   <View style={{ flex: 1 }}>

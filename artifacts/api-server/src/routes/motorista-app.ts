@@ -18,6 +18,7 @@ import { normalizarTelefone, telefoneNormalizadoSql } from "../lib/telefone";
 import { gerarComissaoCliente, resolveAfiliadoByCode } from "../lib/comissaoAfiliado";
 import { ensureViagemSchema, fotoMotoristaObrigatoria, liberarTaxasReservadas, normalizarGenero, quitarTaxas, taxasCobradasNaSemana } from "../lib/viagemMulher";
 import { requireAdmin } from "../lib/adminAuth";
+import { divisaoCarteira, liquidoServico, pctApp } from "../lib/divisaoCarteira";
 
 const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -253,7 +254,8 @@ async function snapshotServiceCommission(tx: any, module: "motorista" | "entrega
   const row = driver.rows[0] as any;
   if (!row) throw new Error("service_driver_not_found");
   const percentage = Math.min(100, Math.max(0, Number(row.percentual_repasse ?? 0)));
-  const feeCents = Math.min(Number(payment.gross_amount_cents), Math.round(Number(payment.gross_amount_cents) * percentage / 100));
+  const split = payment.payment_source === "wallet" ? divisaoCarteira(Number(payment.gross_amount_cents), row.percentual_repasse) : null;
+  const feeCents = split ? split.feeCents : Math.min(Number(payment.gross_amount_cents), Math.round(Number(payment.gross_amount_cents) * percentage / 100));
   let commissionMetadata: Record<string, unknown>;
   if (payment.payment_source === "mercado_pago") {
     const seller = await tx.execute(sql`SELECT mercado_pago_user_id FROM motorista_mercado_pago_connections
@@ -262,7 +264,8 @@ async function snapshotServiceCommission(tx: any, module: "motorista" | "entrega
     if (!sellerRow?.mercado_pago_user_id) throw new Error("marketplace_seller_connection_required");
     commissionMetadata = { motoristaId, sellerMercadoPagoUserId: String(sellerRow.mercado_pago_user_id), marketplaceCommissionPercent: percentage, marketplaceFeeCents: feeCents };
   } else {
-    commissionMetadata = { motoristaId, internalCommission: true, internalCommissionPercent: percentage, internalCommissionFeeCents: feeCents };
+    commissionMetadata = { motoristaId, internalCommission: true, internalCommissionPercent: pctApp(row.percentual_repasse), internalCommissionFeeCents: feeCents,
+      appFeeCents: split!.appCents, mercadoPagoFeeCents: split!.mercadoPagoCents, profissionalCents: split!.profissionalCents };
   }
   await tx.execute(sql`UPDATE payment_transactions SET platform_fee_cents = ${feeCents},
     metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify(commissionMetadata)}::jsonb,
@@ -385,17 +388,18 @@ async function checkAutoBlock(profissionalId: number) {
       WHERE profissional_id = ${profissionalId}
         AND semana_inicio = ${semanaPassada}
         AND status = 'pendente'
+        AND valor_repasse > 0
       LIMIT 1
     `);
     if (unpaid.rows.length > 0) {
       await db.execute(sql`UPDATE motoristas_app SET status_repasse = 'bloqueado' WHERE id = ${profissionalId}`);
-      await db.execute(sql`UPDATE repasses_pro SET status = 'bloqueado' WHERE profissional_id = ${profissionalId} AND semana_inicio = ${semanaPassada} AND status = 'pendente'`);
+      await db.execute(sql`UPDATE repasses_pro SET status = 'bloqueado' WHERE profissional_id = ${profissionalId} AND semana_inicio = ${semanaPassada} AND status = 'pendente' AND valor_repasse > 0`);
     }
   } catch (_) {}
 }
 
 // ── Upsert this week's repasse for a professional ────────────────────────────
-async function upsertRepasseSemana(profissionalId: number, tipoProfissional: string) {
+export async function upsertRepasseSemana(profissionalId: number, tipoProfissional: string) {
   const { semanaInicio, semanaFim } = getWeekBounds();
   const isEntregador = tipoProfissional === "entregador" || tipoProfissional === "delivery";
   // total_ganhos = ALL earnings this week (shown to the professional as "seus ganhos").
@@ -409,6 +413,7 @@ async function upsertRepasseSemana(profissionalId: number, tipoProfissional: str
       const rAll = await db.execute(sql`
         SELECT
           COALESCE(SUM(CASE WHEN pedido_pdv_id IS NULL AND COALESCE(tipo_servico,'') <> 'delivery'
+                             AND COALESCE(payment_source, 'direto') <> 'wallet'
                             THEN valor_estimado ELSE 0 END), 0) AS taxavel,
           COALESCE(SUM(valor_estimado), 0) AS total_entrega
         FROM entregas_solicitadas
@@ -434,7 +439,8 @@ async function upsertRepasseSemana(profissionalId: number, tipoProfissional: str
       totalGanhos  = Number(row?.total_entrega ?? 0) + pdvTotal;
     } else {
       const r = await db.execute(sql`
-        SELECT COALESCE(SUM(valor_estimado), 0) AS total
+        SELECT COALESCE(SUM(valor_estimado), 0) AS total,
+               COALESCE(SUM(CASE WHEN COALESCE(payment_source, 'direto') = 'wallet' THEN valor_estimado ELSE 0 END), 0) AS carteira
         FROM corridas_solicitadas
         WHERE status = 'finalizada'
           AND motorista_id = ${profissionalId}
@@ -444,7 +450,16 @@ async function upsertRepasseSemana(profissionalId: number, tipoProfissional: str
       totalGanhos  = Number((r.rows[0] as any)?.total ?? 0);
       // Taxas de cancelamento recebidas em nome de outro motorista: repasse integral, sem os 3%.
       taxasCancelamento = await taxasCobradasNaSemana(profissionalId, semanaInicio, semanaFim);
-      totalTaxavel = Math.max(0, totalGanhos - taxasCancelamento);
+      // Corridas pagas com Carteira já tiveram a taxa descontada no saldo; não entram no repasse semanal.
+      const totalCarteira = Number((r.rows[0] as any)?.carteira ?? 0);
+      const taxasEmCarteira = Number(((await db.execute(sql`
+        SELECT COALESCE(SUM(t.valor), 0) AS total
+        FROM taxas_cancelamento t
+        JOIN corridas_solicitadas cs ON cs.corrida_id = t.cobrada_corrida_id AND cs.motorista_id = ${profissionalId}
+        WHERE t.status = 'paga' AND cs.status = 'finalizada' AND COALESCE(cs.payment_source, 'direto') = 'wallet'
+          AND cs.criado_em >= ${semanaInicio}::date AND cs.criado_em < (${semanaFim}::date + INTERVAL '1 day')
+      `)).rows[0] as any)?.total ?? 0);
+      totalTaxavel = Math.max(0, totalGanhos - totalCarteira - (taxasCancelamento - taxasEmCarteira));
     }
   } catch (e) {
     console.error("upsertRepasseSemana sum error:", e);
@@ -913,7 +928,7 @@ router.get("/ganhos", async (req: Request, res: Response) => {
         SELECT id, cliente_nome,
                coleta_endereco AS origem_endereco, entrega_endereco AS destino_endereco,
                valor_estimado AS valor, distancia_entrega_km AS distancia_km,
-               categoria_nome, criado_em,
+               categoria_nome, criado_em, COALESCE(payment_source, 'direto') AS payment_source,
                false AS is_isento_taxa
         FROM entregas_solicitadas
         WHERE status = 'finalizada' AND profissional_id = ${motoristaId}
@@ -928,6 +943,7 @@ router.get("/ganhos", async (req: Request, res: Response) => {
       const corridasRows = await db.execute(sql`
         SELECT id, cliente_nome, origem_endereco, destino_endereco, valor_estimado AS valor,
                distancia_viagem_km AS distancia_km, categoria_nome, criado_em,
+               COALESCE(payment_source, 'direto') AS payment_source,
                false AS is_isento_taxa
         FROM corridas_solicitadas
         WHERE status = 'finalizada' AND motorista_id = ${motoristaId}
@@ -965,17 +981,17 @@ router.get("/ganhos", async (req: Request, res: Response) => {
 
     // Separa em taxável (3%) e isento (sem repasse).
     const isIsento = (c: any) => Boolean(c.is_isento_taxa);
+    const divisao = (c: any) => liquidoServico(c.valor, c.payment_source, repasse, isIsento(c));
+    const somaLiquido = (arr: any[]) => arr.reduce((s: number, c: any) => s + divisao(c).liquido, 0);
     const totalBruto = corridasRaw.reduce((s: number, c: any) => s + Number(c.valor), 0);
-    const totalTaxavel = corridasRaw.filter(c => !isIsento(c)).reduce((s, c: any) => s + Number(c.valor), 0);
-    const totalRepasse = totalTaxavel * (repasse / 100);
-    const totalLiquido = totalBruto - totalRepasse;
+    const totalLiquido = somaLiquido(corridasRaw);
+    const totalRepasse = totalBruto - totalLiquido;
 
     const hoje = new Date();
     hoje.setHours(0, 0, 0, 0);
     const corridasHoje = corridasRaw.filter((c: any) => new Date(c.criado_em) >= hoje);
     const ganhosHoje = corridasHoje.reduce((s: number, c: any) => s + Number(c.valor), 0);
-    const ganhosHojeTaxavel = corridasHoje.filter(c => !isIsento(c)).reduce((s, c: any) => s + Number(c.valor), 0);
-    const repasseHoje = ganhosHojeTaxavel * (repasse / 100);
+    const repasseHoje = ganhosHoje - somaLiquido(corridasHoje);
 
     const semana = new Date();
     semana.setDate(semana.getDate() - 7);
@@ -996,12 +1012,14 @@ router.get("/ganhos", async (req: Request, res: Response) => {
         ganhos_semana: ganhosSemana,
       },
       corridas: corridasRaw.map((c: any) => {
-        const isento = isIsento(c);
+        const d = divisao(c);
         return {
           ...c,
-          valor_bruto: Number(c.valor),
-          valor_repasse: isento ? 0 : Number(c.valor) * (repasse / 100),
-          valor_liquido: isento ? Number(c.valor) : Number(c.valor) * (1 - repasse / 100),
+          valor_bruto: d.bruto,
+          valor_repasse: d.taxa_app + d.taxa_mercado_pago,
+          taxa_app: d.taxa_app,
+          taxa_mercado_pago: d.taxa_mercado_pago,
+          valor_liquido: d.liquido,
         };
       }),
     });
@@ -1166,7 +1184,7 @@ router.get("/stats", async (req: Request, res: Response) => {
       await ensureEntregasTable();
       // Exclui PDV — carregadas separadamente (pedidos_pdv) para evitar duplicidade.
       const rows = await db.execute(sql`
-        SELECT valor_estimado AS valor, criado_em, false AS is_isento_taxa
+        SELECT valor_estimado AS valor, criado_em, COALESCE(payment_source, 'direto') AS payment_source, false AS is_isento_taxa
         FROM entregas_solicitadas
         WHERE status = 'finalizada' AND profissional_id = ${motoristaId}
           AND pedido_pdv_id IS NULL
@@ -1176,7 +1194,7 @@ router.get("/stats", async (req: Request, res: Response) => {
     } else {
       await ensureCorridasTable();
       const rows = await db.execute(sql`
-        SELECT valor_estimado AS valor, criado_em, false AS is_isento_taxa FROM corridas_solicitadas
+        SELECT valor_estimado AS valor, criado_em, COALESCE(payment_source, 'direto') AS payment_source, false AS is_isento_taxa FROM corridas_solicitadas
         WHERE status = 'finalizada' AND motorista_id = ${motoristaId}
       `);
       corridas = rows.rows as any[];
@@ -1209,18 +1227,18 @@ router.get("/stats", async (req: Request, res: Response) => {
     const repasse = Number(m.percentual_repasse) || 3;
     const isIsento = (c: any) => Boolean(c.is_isento_taxa);
     const sumValor = (arr: any[]) => arr.reduce((s, c: any) => s + Number(c.valor), 0);
-    const sumTaxavel = (arr: any[]) => arr.filter(c => !isIsento(c)).reduce((s, c: any) => s + Number(c.valor), 0);
+    const sumLiquido = (arr: any[]) => arr.reduce((s, c: any) => s + liquidoServico(c.valor, c.payment_source, repasse, isIsento(c)).liquido, 0);
 
     const ganhosHoje = sumValor(corridasHoje);
     const ganhosMes = sumValor(corridasMes);
     const ganhosSemana = sumValor(corridasSemana);
     const totalBruto = sumValor(corridas);
 
-    // Líquido = bruto − 3% somente sobre a parcela taxável (isentos entram 100% no líquido)
-    const liquidoHoje = ganhosHoje - sumTaxavel(corridasHoje) * (repasse / 100);
-    const liquidoSemana = ganhosSemana - sumTaxavel(corridasSemana) * (repasse / 100);
-    const liquidoMes = ganhosMes - sumTaxavel(corridasMes) * (repasse / 100);
-    const liquidoTotal = totalBruto - sumTaxavel(corridas) * (repasse / 100);
+    // Líquido = bruto − taxa do app (e −1% Mercado Pago na Carteira); isentos entram 100% no líquido
+    const liquidoHoje = sumLiquido(corridasHoje);
+    const liquidoSemana = sumLiquido(corridasSemana);
+    const liquidoMes = sumLiquido(corridasMes);
+    const liquidoTotal = sumLiquido(corridas);
 
     return res.json({
       status: m.status,

@@ -7,6 +7,7 @@ import { ensureTreinamentoVideosTable, youtubeIdFromUrl } from "../lib/treinamen
 import { uploadImageToGCS } from "../lib/uploadImage";
 import multer from "multer";
 import { ensureViagemSchema, normalizarGenero } from "../lib/viagemMulher";
+import { upsertRepasseSemana } from "./motorista-app";
 import path from "path";
 import fs from "fs/promises";
 import { requireAdmin, signAdminToken, isAllowedAdminEmail, loginLockedMinutes, registerLoginFailure, clearLoginFailures } from "../lib/adminAuth";
@@ -830,21 +831,14 @@ router.get("/repasses/pro", requireAdmin, async (req, res) => {
     const sunday = new Date(monday); sunday.setDate(monday.getDate() + 6);
     const semanaInicio = monday.toISOString().split("T")[0];
     const semanaFim = sunday.toISOString().split("T")[0];
-    const pros = await db.execute(`SELECT id, tipo_profissional, total_ganhos FROM motoristas_app WHERE status = 'aprovado'`);
+    const pros = await db.execute(`SELECT id, tipo_profissional FROM motoristas_app WHERE status = 'aprovado'`);
     for (const p of pros.rows as any[]) {
-      const valor = parseFloat((Number(p.total_ganhos || 0) * 3 / 100).toFixed(2));
-      await db.execute(`
-        INSERT INTO repasses_pro (profissional_id, tipo_profissional, semana_inicio, semana_fim, total_ganhos, percentual, valor_repasse, status)
-        VALUES (${p.id}, '${p.tipo_profissional}', '${semanaInicio}', '${semanaFim}', ${Number(p.total_ganhos||0)}, 3, ${valor}, 'pendente')
-        ON CONFLICT (profissional_id, semana_inicio) DO UPDATE SET
-          total_ganhos = EXCLUDED.total_ganhos, valor_repasse = EXCLUDED.valor_repasse
-        WHERE repasses_pro.status = 'pendente'
-      `);
+      await upsertRepasseSemana(Number(p.id), p.tipo_profissional);
     }
     // Auto-block past-due ones
     const lastMonday = new Date(monday); lastMonday.setDate(monday.getDate() - 7);
     const semanaPassada = lastMonday.toISOString().split("T")[0];
-    await db.execute(`UPDATE repasses_pro SET status = 'bloqueado' WHERE semana_inicio = '${semanaPassada}' AND status = 'pendente'`);
+    await db.execute(`UPDATE repasses_pro SET status = 'bloqueado' WHERE semana_inicio = '${semanaPassada}' AND status = 'pendente' AND valor_repasse > 0`);
     await db.execute(`
       UPDATE motoristas_app SET status_repasse = 'bloqueado'
       WHERE id IN (SELECT profissional_id FROM repasses_pro WHERE semana_inicio = '${semanaPassada}' AND status = 'bloqueado')
