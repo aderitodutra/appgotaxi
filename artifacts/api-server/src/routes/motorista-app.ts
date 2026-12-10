@@ -928,7 +928,7 @@ router.get("/ganhos", async (req: Request, res: Response) => {
         SELECT id, cliente_nome,
                coleta_endereco AS origem_endereco, entrega_endereco AS destino_endereco,
                valor_estimado AS valor, distancia_entrega_km AS distancia_km,
-               categoria_nome, criado_em, COALESCE(payment_source, 'direto') AS payment_source,
+               categoria_nome, criado_em, COALESCE(payment_source, 'direto') AS payment_source, forma_pagamento,
                false AS is_isento_taxa
         FROM entregas_solicitadas
         WHERE status = 'finalizada' AND profissional_id = ${motoristaId}
@@ -943,7 +943,7 @@ router.get("/ganhos", async (req: Request, res: Response) => {
       const corridasRows = await db.execute(sql`
         SELECT id, cliente_nome, origem_endereco, destino_endereco, valor_estimado AS valor,
                distancia_viagem_km AS distancia_km, categoria_nome, criado_em,
-               COALESCE(payment_source, 'direto') AS payment_source,
+               COALESCE(payment_source, 'direto') AS payment_source, forma_pagamento,
                false AS is_isento_taxa
         FROM corridas_solicitadas
         WHERE status = 'finalizada' AND motorista_id = ${motoristaId}
@@ -981,7 +981,7 @@ router.get("/ganhos", async (req: Request, res: Response) => {
 
     // Separa em taxável (3%) e isento (sem repasse).
     const isIsento = (c: any) => Boolean(c.is_isento_taxa);
-    const divisao = (c: any) => liquidoServico(c.valor, c.payment_source, repasse, isIsento(c));
+    const divisao = (c: any) => liquidoServico(c.valor, c.payment_source, repasse, isIsento(c), c.forma_pagamento);
     const somaLiquido = (arr: any[]) => arr.reduce((s: number, c: any) => s + divisao(c).liquido, 0);
     const totalBruto = corridasRaw.reduce((s: number, c: any) => s + Number(c.valor), 0);
     const totalLiquido = somaLiquido(corridasRaw);
@@ -1184,7 +1184,7 @@ router.get("/stats", async (req: Request, res: Response) => {
       await ensureEntregasTable();
       // Exclui PDV — carregadas separadamente (pedidos_pdv) para evitar duplicidade.
       const rows = await db.execute(sql`
-        SELECT valor_estimado AS valor, criado_em, COALESCE(payment_source, 'direto') AS payment_source, false AS is_isento_taxa
+        SELECT valor_estimado AS valor, criado_em, COALESCE(payment_source, 'direto') AS payment_source, forma_pagamento, false AS is_isento_taxa
         FROM entregas_solicitadas
         WHERE status = 'finalizada' AND profissional_id = ${motoristaId}
           AND pedido_pdv_id IS NULL
@@ -1194,7 +1194,7 @@ router.get("/stats", async (req: Request, res: Response) => {
     } else {
       await ensureCorridasTable();
       const rows = await db.execute(sql`
-        SELECT valor_estimado AS valor, criado_em, COALESCE(payment_source, 'direto') AS payment_source, false AS is_isento_taxa FROM corridas_solicitadas
+        SELECT valor_estimado AS valor, criado_em, COALESCE(payment_source, 'direto') AS payment_source, forma_pagamento, false AS is_isento_taxa FROM corridas_solicitadas
         WHERE status = 'finalizada' AND motorista_id = ${motoristaId}
       `);
       corridas = rows.rows as any[];
@@ -1227,7 +1227,7 @@ router.get("/stats", async (req: Request, res: Response) => {
     const repasse = Number(m.percentual_repasse) || 3;
     const isIsento = (c: any) => Boolean(c.is_isento_taxa);
     const sumValor = (arr: any[]) => arr.reduce((s, c: any) => s + Number(c.valor), 0);
-    const sumLiquido = (arr: any[]) => arr.reduce((s, c: any) => s + liquidoServico(c.valor, c.payment_source, repasse, isIsento(c)).liquido, 0);
+    const sumLiquido = (arr: any[]) => arr.reduce((s, c: any) => s + liquidoServico(c.valor, c.payment_source, repasse, isIsento(c), c.forma_pagamento).liquido, 0);
 
     const ganhosHoje = sumValor(corridasHoje);
     const ganhosMes = sumValor(corridasMes);
