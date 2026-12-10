@@ -10,6 +10,7 @@ import { Feather } from "@expo/vector-icons";
 import { router } from "expo-router";
 import * as Location from "expo-location";
 import * as Clipboard from "expo-clipboard";
+import QRCode from "react-native-qrcode-svg";
 import Colors from "@/constants/colors";
 import GoogleMap from "@/components/GoogleMap";
 import type { LatLng } from "@/components/GoogleMap";
@@ -1108,6 +1109,9 @@ export default function ClienteMotorista() {
               <Text style={[styles.pixPaymentHint, { color: colors.textSecondary, fontFamily: "Inter_400Regular" }]}>
                 Copie o código abaixo e pague no aplicativo do seu banco. A confirmação será automática.
               </Text>
+              <View style={{ alignSelf: "center", backgroundColor: "#fff", padding: 10, borderRadius: 10, marginVertical: 8 }}>
+                <QRCode value={pixCopiaECola} size={170} backgroundColor="#fff" />
+              </View>
               <Text style={[styles.pixPaymentCode, { color: colors.text, fontFamily: "Inter_400Regular" }]} numberOfLines={2}>
                 {pixCopiaECola}
               </Text>

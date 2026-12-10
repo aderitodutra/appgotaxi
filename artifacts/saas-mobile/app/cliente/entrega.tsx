@@ -7,6 +7,7 @@ import {
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import * as Location from "expo-location";
 import * as Clipboard from "expo-clipboard";
+import QRCode from "react-native-qrcode-svg";
 import SegmentoBottomNav, { SEGMENTO_NAV_HEIGHT } from "@/components/SegmentoBottomNav";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -672,6 +673,9 @@ export default function ClienteEntrega() {
                   <Text style={[styles.pixPaymentHint, { color: colors.textMuted, fontFamily: "Inter_400Regular" }]}>
                     Copie o código e pague no aplicativo do seu banco. Continuaremos acompanhando a confirmação automaticamente.
                   </Text>
+                  <View style={{ alignSelf: "center", backgroundColor: "#fff", padding: 10, borderRadius: 10, marginVertical: 8 }}>
+                    <QRCode value={pixCopiaECola} size={170} backgroundColor="#fff" />
+                  </View>
                   <Text style={[styles.pixPaymentCode, { color: colors.text, fontFamily: "Inter_400Regular" }]} numberOfLines={3}>
                     {pixCopiaECola}
                   </Text>

@@ -1658,7 +1658,7 @@ router.post("/corrida/:id/finalizar", async (req: Request, res: Response) => {
         await tx.execute(sql`UPDATE corridas SET status = 'chegou_destino' WHERE id = ${reserved.corrida_id} AND status = 'finalizando_pagamento'`);
       });
       if (error instanceof Error && ["payment_rejected", "payment_pending"].includes(error.message)) {
-        res.status(409).json({ error: error.message, paymentStatus: error.message === "payment_rejected" ? "rejected" : "pending" }); return;
+        res.status(409).json({ error: error.message, paymentStatus: error.message === "payment_rejected" ? "rejected" : "pending", pix: prePayment?.pix ?? null }); return;
       }
       throw error;
     }
@@ -2267,7 +2267,7 @@ router.post("/entrega/:id/finalizar", async (req: Request, res: Response) => {
         await tx.execute(sql`UPDATE entregas SET status = 'coletado' WHERE id = ${reserved.entrega_id} AND status = 'finalizando_pagamento'`);
       });
       if (error instanceof Error && ["payment_rejected", "payment_pending"].includes(error.message)) {
-        res.status(409).json({ error: error.message, paymentStatus: error.message === "payment_rejected" ? "rejected" : "pending" }); return;
+        res.status(409).json({ error: error.message, paymentStatus: error.message === "payment_rejected" ? "rejected" : "pending", pix: prePayment?.pix ?? null }); return;
       }
       throw error;
     }

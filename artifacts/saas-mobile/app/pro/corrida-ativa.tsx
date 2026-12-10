@@ -340,6 +340,45 @@ export default function CorridaAtiva() {
     setActionLoading(false);
   };
 
+  const [aguardandoPagamento, setAguardandoPagamento] = useState(false);
+  const [pixApp, setPixApp] = useState<string | null>(null);
+
+  const finalizarCorrida = async (silencioso: boolean) => {
+    try {
+      const res = await fetch(`${API_BASE}/motorista-app/corrida/${corridaId}/finalizar`, {
+        method: "POST",
+        headers: { ...headers, "Idempotency-Key": `motorista-corrida-finalizar-${corridaId}` },
+      });
+      if (res.ok) {
+        setAguardandoPagamento(false);
+        router.replace("/pro/(tabs)/inicio");
+        return;
+      }
+      const err = await res.json().catch(() => null);
+      if (err?.error === "payment_pending") {
+        setAguardandoPagamento(true);
+        if (err.pix?.qrCode) setPixApp(err.pix.qrCode);
+        return;
+      }
+      setAguardandoPagamento(false);
+      if (err?.error === "payment_rejected") {
+        Alert.alert("Pagamento recusado", "O pagamento do passageiro foi recusado.");
+      } else if (!silencioso) {
+        Alert.alert("Erro", `Não foi possível finalizar.${err?.error ? ` (${err.error})` : ""}`);
+      }
+    } catch {
+      if (!silencioso) Alert.alert("Erro", "Falha de conexão.");
+    }
+  };
+  const finalizarCorridaRef = useRef(finalizarCorrida);
+  finalizarCorridaRef.current = finalizarCorrida;
+
+  useEffect(() => {
+    if (!aguardandoPagamento) return;
+    const timer = setInterval(() => finalizarCorridaRef.current(true), 5000);
+    return () => clearInterval(timer);
+  }, [aguardandoPagamento]);
+
   const handleFinalizar = async () => {
     Alert.alert(
       "Finalizar corrida",
@@ -351,20 +390,7 @@ export default function CorridaAtiva() {
           style: "default",
           onPress: async () => {
             setActionLoading(true);
-            try {
-              const res = await fetch(`${API_BASE}/motorista-app/corrida/${corridaId}/finalizar`, {
-                method: "POST",
-                headers: { ...headers, "Idempotency-Key": `motorista-corrida-finalizar-${corridaId}` },
-              });
-              if (res.ok) {
-                router.replace("/pro/(tabs)/inicio");
-              } else {
-                const err = await res.json().catch(() => null);
-                Alert.alert("Erro", `Não foi possível finalizar.${err?.error ? ` (${err.error})` : ""}`);
-              }
-            } catch {
-              Alert.alert("Erro", "Falha de conexão.");
-            }
+            await finalizarCorrida(false);
             setActionLoading(false);
           },
         },
@@ -529,6 +555,24 @@ export default function CorridaAtiva() {
           <Text style={s.paymentStatusTitle}>{pagamentoPago ? "✓ " : pagamentoNoApp ? "⌛ " : "↗ "}{paymentLabel}</Text>
           <Text style={s.paymentStatusDescription}>{paymentDescription}</Text>
         </View>
+
+        {aguardandoPagamento && (
+          <View style={s.pixCard}>
+            <View style={s.pixCardHeader}>
+              <Text style={s.pixCardTitle}>⌛ Aguardando pagamento do passageiro</Text>
+              <Text style={s.pixCardSub}>
+                {pixApp
+                  ? "O passageiro pode pagar pelo app ou ler este QR Code. A corrida finaliza sozinha quando o Pix for pago."
+                  : "A corrida finaliza sozinha quando o pagamento for confirmado."}
+              </Text>
+            </View>
+            {pixApp && (
+              <View style={[s.pixQrWrap, { alignSelf: "center" }]}>
+                <QRCode value={pixApp} size={180} backgroundColor="#fff" />
+              </View>
+            )}
+          </View>
+        )}
 
         {/* Destination address */}
         <View style={s.addrRow}>
