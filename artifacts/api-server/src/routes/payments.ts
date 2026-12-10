@@ -5,7 +5,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { creditWallet } from "../lib/wallet";
 import { divisaoCarteira, divisaoServico } from "../lib/divisaoCarteira";
 import { customerIdFromRequest } from "../lib/customerToken";
-import { ensureViagemSchema, liberarTaxasReservadas, registrarTaxaCancelamento } from "../lib/viagemMulher";
+import { carteiraServicosAtiva, ensureViagemSchema, liberarTaxasReservadas, registrarTaxaCancelamento } from "../lib/viagemMulher";
 import { broadcastToEmpresa } from "./pdv";
 import { requireAdmin } from "../lib/adminAuth";
 
@@ -457,7 +457,7 @@ router.get("/options/:empresaId", async (req, res) => {
   const partner = c.rows[0] as any;
   const global = await globalMercadoPagoConfig();
   const partnerEnabled = partner ? !!partner.enabled : true;
-  res.json({ empresaId, mercadoPago: globalIntegrationConfigured(global) && partnerEnabled, directPayment: partner ? !!partner.direct_payment_enabled : true, wallet: true, ...BETA });
+  res.json({ empresaId, mercadoPago: globalIntegrationConfigured(global) && partnerEnabled, directPayment: partner ? !!partner.direct_payment_enabled : true, wallet: await carteiraServicosAtiva(), ...BETA });
 });
 router.get("/partner-config", requirePartner, async (req, res) => {
   const r = await db.execute(sql`SELECT enabled, direct_payment_enabled FROM empresa_mercado_pago_configs WHERE empresa_id = ${(req as any).empresaId} LIMIT 1`);
