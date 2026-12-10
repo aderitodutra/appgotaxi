@@ -701,6 +701,7 @@ router.get("/wallet", requireCustomer, async (req, res) => {
 /** Moves affiliate commission balance into the customer's wallet so it can be spent in the app. */
 router.post("/wallet/affiliate-transfer", requireCustomer, async (req, res) => {
   const customerId = (req as any).customerId;
+  if (!(await carteiraServicosAtiva())) { res.status(403).json({ error: "wallet_disabled", message: "Pagamento com Carteira está desativado." }); return; }
   const amountCents = Number(req.body?.amountCents);
   const clientKey = req.body?.idempotencyKey;
   if (!Number.isInteger(amountCents) || amountCents < 100) { res.status(400).json({ error: "invalid_amount", message: "Valor mínimo R$ 1,00" }); return; }
