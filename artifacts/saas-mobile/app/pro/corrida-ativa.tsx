@@ -343,7 +343,10 @@ export default function CorridaAtiva() {
   const [aguardandoPagamento, setAguardandoPagamento] = useState(false);
   const [pixApp, setPixApp] = useState<string | null>(null);
 
+  const finalizandoRef = useRef(false);
   const finalizarCorrida = async (silencioso: boolean) => {
+    if (finalizandoRef.current) return;
+    finalizandoRef.current = true;
     try {
       const res = await fetch(`${API_BASE}/motorista-app/corrida/${corridaId}/finalizar`, {
         method: "POST",
@@ -368,6 +371,8 @@ export default function CorridaAtiva() {
       }
     } catch {
       if (!silencioso) Alert.alert("Erro", "Falha de conexão.");
+    } finally {
+      finalizandoRef.current = false;
     }
   };
   const finalizarCorridaRef = useRef(finalizarCorrida);

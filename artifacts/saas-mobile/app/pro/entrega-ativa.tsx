@@ -175,7 +175,10 @@ export default function EntregaAtivaScreen() {
   const [aguardandoPagamento, setAguardandoPagamento] = useState(false);
   const [pixApp, setPixApp] = useState<string | null>(null);
 
+  const finalizandoRef = useRef(false);
   const finalizarEntrega = async (silencioso: boolean) => {
+    if (finalizandoRef.current) return;
+    finalizandoRef.current = true;
     try {
       const res = await fetch(`${API_BASE}/motorista-app/entrega/${entregaId}/finalizar`, {
         method: "POST",
@@ -203,6 +206,8 @@ export default function EntregaAtivaScreen() {
       }
     } catch {
       if (!silencioso) Alert.alert("Erro", "Falha de conexão.");
+    } finally {
+      finalizandoRef.current = false;
     }
   };
   const finalizarEntregaRef = useRef(finalizarEntrega);
