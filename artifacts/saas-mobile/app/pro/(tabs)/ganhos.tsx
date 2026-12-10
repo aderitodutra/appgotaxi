@@ -281,7 +281,8 @@ export default function ProGanhos() {
             { label: `(-) Taxa GoTaxi`, val: `-${taxaPct}%`, color: "#EF4444" },
             { label: "= Você recebe", val: `${meuPct}%`, color: cor, bold: true },
             { label: "Pago com Carteira (-1% Mercado Pago)", val: `${meuPct - 1}%`, color: cor },
-            { label: "Cartão Mercado Pago (-5% Mercado Pago)", val: `${meuPct - 5}%`, color: cor },
+            { label: "Pix pelo app (-1% Mercado Pago)", val: `${meuPct - 1}%`, color: cor },
+            { label: "Cartão pelo app (-5% Mercado Pago)", val: `${meuPct - 5}%`, color: cor },
           ].map((row, i) => (
             <View key={i} style={[styles.repasseRow, row.bold && styles.repasseRowTotal]}>
               <Text style={[styles.repasseRowLabel, row.bold && { fontWeight: "700", color: row.color }]}>{row.label}</Text>
