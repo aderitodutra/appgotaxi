@@ -1,24 +1,39 @@
-// Corrida paga com Carteira: o dinheiro já está na conta Mercado Pago da GoTaxi.
-// Divisão: taxa do app (percentual_repasse, padrão 3%) + 1% Mercado Pago; o resto vai para o saldo do profissional.
+// Divisão de serviços pagos pelo app:
+// - Carteira: o dinheiro está na conta Mercado Pago da GoTaxi → 3% app + 1% Mercado Pago, 96% motorista.
+// - Cartão Mercado Pago: cai direto na conta do motorista (split) → 3% app + 5% Mercado Pago, 92% motorista.
+// Os dois já descontam a taxa do app na hora, então não entram no repasse semanal.
 export const TAXA_MERCADO_PAGO_CARTEIRA_PCT = 1;
+export const TAXA_MERCADO_PAGO_CARTAO_PCT = 5;
+export const FONTES_PAGAS_PELO_APP = ["wallet", "mercado_pago"] as const;
+
+export function taxaMercadoPagoPct(paymentSource: unknown): number {
+  if (paymentSource === "wallet") return TAXA_MERCADO_PAGO_CARTEIRA_PCT;
+  if (paymentSource === "mercado_pago") return TAXA_MERCADO_PAGO_CARTAO_PCT;
+  return 0;
+}
 
 export function pctApp(percentualRepasse: unknown): number {
   const n = Number(percentualRepasse);
   return Math.min(100, Math.max(0, Number.isFinite(n) && n > 0 ? n : 3));
 }
 
-export function divisaoCarteira(grossCents: number, percentualRepasse: unknown) {
+/** appCents usa o percentual informado; mercadoPagoCents depende da forma de pagamento. */
+export function divisaoServico(grossCents: number, paymentSource: unknown, percentualRepasse: unknown) {
   const appCents = Math.round(grossCents * pctApp(percentualRepasse) / 100);
-  const mercadoPagoCents = Math.min(grossCents - appCents, Math.round(grossCents * TAXA_MERCADO_PAGO_CARTEIRA_PCT / 100));
-  return { appCents, mercadoPagoCents, feeCents: appCents + mercadoPagoCents, profissionalCents: grossCents - appCents - mercadoPagoCents };
+  const mercadoPagoCents = Math.min(grossCents - appCents, Math.round(grossCents * taxaMercadoPagoPct(paymentSource) / 100));
+  return { appCents, mercadoPagoCents, profissionalCents: grossCents - appCents - mercadoPagoCents };
 }
 
-/** Quanto o profissional fica de um serviço finalizado e quanto vai para a GoTaxi (app + Mercado Pago). */
+export function divisaoCarteira(grossCents: number, percentualRepasse: unknown) {
+  const d = divisaoServico(grossCents, "wallet", percentualRepasse);
+  return { ...d, feeCents: d.appCents + d.mercadoPagoCents };
+}
+
+/** Quanto o profissional fica de um serviço finalizado e quanto vai para a GoTaxi e o Mercado Pago. */
 export function liquidoServico(valor: unknown, paymentSource: unknown, percentualRepasse: unknown, isento = false) {
   const bruto = Number(valor) || 0;
   if (isento) return { bruto, taxa_app: 0, taxa_mercado_pago: 0, liquido: bruto };
-  const pct = pctApp(percentualRepasse);
-  const taxaMp = paymentSource === "wallet" ? bruto * TAXA_MERCADO_PAGO_CARTEIRA_PCT / 100 : 0;
-  const taxaApp = bruto * pct / 100;
+  const taxaApp = bruto * pctApp(percentualRepasse) / 100;
+  const taxaMp = bruto * taxaMercadoPagoPct(paymentSource) / 100;
   return { bruto, taxa_app: taxaApp, taxa_mercado_pago: taxaMp, liquido: bruto - taxaApp - taxaMp };
 }

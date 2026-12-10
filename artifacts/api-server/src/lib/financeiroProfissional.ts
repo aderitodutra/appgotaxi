@@ -1,6 +1,6 @@
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { TAXA_MERCADO_PAGO_CARTEIRA_PCT } from "./divisaoCarteira";
+import { TAXA_MERCADO_PAGO_CARTAO_PCT, TAXA_MERCADO_PAGO_CARTEIRA_PCT } from "./divisaoCarteira";
 
 export const CATEGORIAS_DESPESA = ["combustivel", "manutencao", "outras"] as const;
 export type CategoriaDespesa = typeof CATEGORIAS_DESPESA[number];
@@ -46,12 +46,12 @@ export function lerDespesa(body: any): { categoria: CategoriaDespesa; valor: num
   return { categoria, valor, data, descricao };
 }
 
-async function somar(query: ReturnType<typeof sql>): Promise<{ total: number; qtd: number; carteira: number }> {
+async function somar(query: ReturnType<typeof sql>): Promise<{ total: number; qtd: number; taxaMp: number }> {
   try {
     const r = (await db.execute(query)).rows[0] as any;
-    return { total: Number(r?.total ?? 0), qtd: Number(r?.qtd ?? 0), carteira: Number(r?.carteira ?? 0) };
+    return { total: Number(r?.total ?? 0), qtd: Number(r?.qtd ?? 0), taxaMp: Number(r?.taxa_mp ?? 0) };
   } catch {
-    return { total: 0, qtd: 0, carteira: 0 };
+    return { total: 0, qtd: 0, taxaMp: 0 };
   }
 }
 
@@ -69,12 +69,14 @@ export async function calcularFinanceiro(motoristaId: number, de: string, ate: s
 
   const taxavel = isEntregador
     ? await somar(sql`SELECT COALESCE(SUM(valor_estimado), 0) AS total, COUNT(*) AS qtd,
-          COALESCE(SUM(CASE WHEN COALESCE(payment_source, 'direto') = 'wallet' THEN valor_estimado ELSE 0 END), 0) AS carteira FROM entregas_solicitadas
+          COALESCE(SUM(CASE COALESCE(payment_source, 'direto') WHEN 'wallet' THEN valor_estimado * ${TAXA_MERCADO_PAGO_CARTEIRA_PCT} / 100
+            WHEN 'mercado_pago' THEN valor_estimado * ${TAXA_MERCADO_PAGO_CARTAO_PCT} / 100 ELSE 0 END), 0) AS taxa_mp FROM entregas_solicitadas
         WHERE status = 'finalizada' AND profissional_id = ${motoristaId} AND pedido_pdv_id IS NULL
           AND COALESCE(tipo_servico, '') <> 'delivery'
           AND criado_em >= ${de}::date AND criado_em < ${ate}::date + 1`)
     : await somar(sql`SELECT COALESCE(SUM(valor_estimado), 0) AS total, COUNT(*) AS qtd,
-          COALESCE(SUM(CASE WHEN COALESCE(payment_source, 'direto') = 'wallet' THEN valor_estimado ELSE 0 END), 0) AS carteira FROM corridas_solicitadas
+          COALESCE(SUM(CASE COALESCE(payment_source, 'direto') WHEN 'wallet' THEN valor_estimado * ${TAXA_MERCADO_PAGO_CARTEIRA_PCT} / 100
+            WHEN 'mercado_pago' THEN valor_estimado * ${TAXA_MERCADO_PAGO_CARTAO_PCT} / 100 ELSE 0 END), 0) AS taxa_mp FROM corridas_solicitadas
         WHERE status = 'finalizada' AND motorista_id = ${motoristaId}
           AND criado_em >= ${de}::date AND criado_em < ${ate}::date + 1`);
   const pdv = await somar(sql`SELECT COALESCE(SUM(COALESCE(NULLIF(p.taxa_entrega, 0), c.taxa_minima, c.taxa_fixa, 0)), 0) AS total, COUNT(*) AS qtd
@@ -91,7 +93,7 @@ export async function calcularFinanceiro(motoristaId: number, de: string, ate: s
   despesas.total = r2(despesas.combustivel + despesas.manutencao + despesas.outras);
 
   const ganhoBruto = r2(taxavel.total + pdv.total);
-  const repasse = r2(taxavel.total * repassePct / 100 + taxavel.carteira * TAXA_MERCADO_PAGO_CARTEIRA_PCT / 100);
+  const repasse = r2(taxavel.total * repassePct / 100 + taxavel.taxaMp);
   const ganhoLiquido = r2(ganhoBruto - repasse);
   return {
     periodo: { de, ate },

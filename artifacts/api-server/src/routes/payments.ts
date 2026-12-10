@@ -3,7 +3,7 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { creditWallet } from "../lib/wallet";
-import { divisaoCarteira } from "../lib/divisaoCarteira";
+import { divisaoCarteira, divisaoServico } from "../lib/divisaoCarteira";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { ensureViagemSchema, liberarTaxasReservadas, registrarTaxaCancelamento } from "../lib/viagemMulher";
 import { broadcastToEmpresa } from "./pdv";
@@ -248,7 +248,15 @@ export async function settleServiceEarning(module: "motorista" | "entrega", refe
         metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ internalCommission: true, appFeeCents: split.appCents, mercadoPagoFeeCents: split.mercadoPagoCents, profissionalCents: split.profissionalCents })}::jsonb,
         updated_at = NOW() WHERE id = ${transactionId}`);
     }
-    const net = amount - feeCents / 100;
+    let mercadoPagoCents = 0;
+    if (transactionRow?.payment_source === "mercado_pago") {
+      // Cartão: o split já enviou platform_fee_cents (taxa do app) à GoTaxi; o Mercado Pago desconta a taxa dele do motorista.
+      mercadoPagoCents = divisaoServico(Number(transactionRow.gross_amount_cents), "mercado_pago", 0).mercadoPagoCents;
+      await tx.execute(sql`UPDATE payment_transactions SET
+        metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ appFeeCents: feeCents, mercadoPagoFeeCents: mercadoPagoCents, profissionalCents: Number(transactionRow.gross_amount_cents) - feeCents - mercadoPagoCents })}::jsonb,
+        updated_at = NOW() WHERE id = ${transactionId}`);
+    }
+    const net = amount - (feeCents + mercadoPagoCents) / 100;
     await tx.execute(sql`UPDATE motoristas_app SET total_corridas = COALESCE(total_corridas, 0) + 1,
       total_ganhos = COALESCE(total_ganhos, 0) + ${amount}, saldo = COALESCE(saldo, 0) + ${net}
       WHERE id = ${row.professional_id}`);
