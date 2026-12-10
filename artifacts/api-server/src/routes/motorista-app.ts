@@ -399,7 +399,7 @@ async function checkAutoBlock(profissionalId: number) {
 }
 
 // ── Upsert this week's repasse for a professional ────────────────────────────
-async function upsertRepasseSemana(profissionalId: number, tipoProfissional: string) {
+export async function upsertRepasseSemana(profissionalId: number, tipoProfissional: string) {
   const { semanaInicio, semanaFim } = getWeekBounds();
   const isEntregador = tipoProfissional === "entregador" || tipoProfissional === "delivery";
   // total_ganhos = ALL earnings this week (shown to the professional as "seus ganhos").
