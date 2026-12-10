@@ -451,7 +451,14 @@ async function upsertRepasseSemana(profissionalId: number, tipoProfissional: str
       taxasCancelamento = await taxasCobradasNaSemana(profissionalId, semanaInicio, semanaFim);
       // Corridas pagas com Carteira já tiveram a taxa descontada no saldo; não entram no repasse semanal.
       const totalCarteira = Number((r.rows[0] as any)?.carteira ?? 0);
-      totalTaxavel = Math.max(0, totalGanhos - taxasCancelamento - totalCarteira);
+      const taxasEmCarteira = Number(((await db.execute(sql`
+        SELECT COALESCE(SUM(t.valor), 0) AS total
+        FROM taxas_cancelamento t
+        JOIN corridas_solicitadas cs ON cs.corrida_id = t.cobrada_corrida_id AND cs.motorista_id = ${profissionalId}
+        WHERE t.status = 'paga' AND cs.status = 'finalizada' AND COALESCE(cs.payment_source, 'direto') = 'wallet'
+          AND cs.criado_em >= ${semanaInicio}::date AND cs.criado_em < (${semanaFim}::date + INTERVAL '1 day')
+      `)).rows[0] as any)?.total ?? 0);
+      totalTaxavel = Math.max(0, totalGanhos - totalCarteira - (taxasCancelamento - taxasEmCarteira));
     }
   } catch (e) {
     console.error("upsertRepasseSemana sum error:", e);
