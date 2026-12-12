@@ -10,7 +10,7 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 import { uploadImageToGCS } from "../lib/uploadImage";
-import { finalizeServicePayment, settleServiceEarning } from "./payments";
+import { finalizeServicePayment, mercadoPagoFailure, settleServiceEarning } from "./payments";
 import { issueMotoristaToken, motoristaIdFromRequest } from "../lib/motoristaToken";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { encryptToken, handleEmpresaOauthCallback, isEmpresaOauthState } from "./payments";
@@ -1660,7 +1660,8 @@ router.post("/corrida/:id/finalizar", async (req: Request, res: Response) => {
       if (error instanceof Error && ["payment_rejected", "payment_pending"].includes(error.message)) {
         res.status(409).json({ error: error.message, paymentStatus: error.message === "payment_rejected" ? "rejected" : "pending", pix: prePayment?.pix ?? null }); return;
       }
-      throw error;
+      const failure = mercadoPagoFailure(error);
+      res.status(502).json({ error: failure.httpStatus ? `mercado_pago_${failure.httpStatus}_${failure.code}` : failure.code, failure }); return;
     }
     const finalized = await db.transaction(async tx => {
       const state = await tx.execute(sql`SELECT c.status AS service_status, cs.status AS assignment_status
@@ -2269,7 +2270,8 @@ router.post("/entrega/:id/finalizar", async (req: Request, res: Response) => {
       if (error instanceof Error && ["payment_rejected", "payment_pending"].includes(error.message)) {
         res.status(409).json({ error: error.message, paymentStatus: error.message === "payment_rejected" ? "rejected" : "pending", pix: prePayment?.pix ?? null }); return;
       }
-      throw error;
+      const failure = mercadoPagoFailure(error);
+      res.status(502).json({ error: failure.httpStatus ? `mercado_pago_${failure.httpStatus}_${failure.code}` : failure.code, failure }); return;
     }
     const final = await db.transaction(async tx => {
       const state = await tx.execute(sql`SELECT e.status AS service_status, es.status AS assignment_status
