@@ -60,7 +60,8 @@ export function mercadoPagoFailure(error: unknown) {
     return { provider: "mercado_pago", httpStatus: error.status, code: error.providerCode || "provider_error",
       message: error.providerMessage || null, causes: error.providerCauses ?? [] };
   }
-  return { provider: "gotaxi", httpStatus: null, code: error instanceof Error ? error.message : "unknown", message: null, causes: [] };
+  const code = error instanceof Error && /^[a-z0-9_]{3,80}$/.test(error.message) ? error.message : "server_error";
+  return { provider: "gotaxi", httpStatus: null, code, message: null, causes: [] };
 }
 async function mp(path: string, token: string, options: RequestInit = {}) {
   const response = await fetch(`https://api.mercadopago.com${path}`, { ...options, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(options.headers || {}) } });
