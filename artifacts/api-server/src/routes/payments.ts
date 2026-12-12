@@ -371,7 +371,7 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
     external_reference: locked.external_reference,
     notification_url: `${publicApiBaseUrl()}/api/payments/webhook/mercado-pago`,
     metadata: { transaction_id: locked.id, motorista_id: sellerId },
-    marketplace_fee: platformFeeCents / 100,
+    application_fee: platformFeeCents / 100,
   };
   try {
     if (locked.method === "pix") {
@@ -1492,7 +1492,7 @@ router.post("/pdv/pedidos/:pedidoId/charge", requirePartner, async (req, res) =>
           notification_url: notificationUrl,
           payment_method_id: "pix",
           payer: { email: `pdv-${empresaId}-${pedidoId}@clientes.gotaxi.app` },
-          marketplace_fee: feeCents / 100,
+          application_fee: feeCents / 100,
           metadata: { transaction_id: row.id, empresa_id: empresaId, pedido_id: pedidoId },
         }),
       });
