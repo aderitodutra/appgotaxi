@@ -1,6 +1,7 @@
 import app from "./app";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { superAdminEmails as superAdminEmailList } from "./lib/adminAuth";
 
 const rawPort = process.env["PORT"];
 
@@ -496,18 +497,24 @@ async function runStartupMigrations() {
   }
 
   if ((process.env["JWT_SECRET"]?.trim().length ?? 0) < 32) {
-  console.error("JWT_SECRET ausente ou curto (min. 32 caracteres): login do Super Admin ficara bloqueado ate configurar.");
-}
-const superAdminEmail = process.env["SUPER_ADMIN_EMAIL"]?.trim();
-  if (superAdminEmail) {
+    console.error("JWT_SECRET ausente ou curto (min. 32 caracteres): login do Super Admin ficara bloqueado ate configurar.");
+  }
+  const superAdminEmails = superAdminEmailList();
+  // Never auto-promote (public signups don't verify e-mail ownership); fresh installs create the admin via SQL.
+  const adminCount = await db.execute(sql`SELECT COUNT(*)::int AS n FROM usuarios WHERE papel = 'admin'`);
+  if (Number((adminCount.rows[0] as any)?.n ?? 0) === 0) {
+    console.error("Nenhum usuario com papel 'admin'. Crie o Super Admin pelo SQL (UPDATE usuarios SET papel='admin', senha_hash=<bcrypt> ...) com o e-mail de SUPER_ADMIN_EMAIL.");
+  }
+  for (const superAdminEmail of superAdminEmails) {
     const restored = await db.execute(sql`
       UPDATE usuarios
-      SET papel = 'admin', ativo = true
-      WHERE LOWER(TRIM(email)) = LOWER(${superAdminEmail})
+      SET ativo = true
+      WHERE LOWER(TRIM(email)) = ${superAdminEmail} AND papel = 'admin'
       RETURNING id
     `);
+    // Never promote: anyone can sign up with an e-mail they don't own.
     if (restored.rows.length === 0) {
-      console.warn("SUPER_ADMIN_EMAIL is configured, but no matching user was found");
+      console.warn(`SUPER_ADMIN_EMAIL is configured, but no admin user has this e-mail: ${superAdminEmail}`);
     }
   }
 
