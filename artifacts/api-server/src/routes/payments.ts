@@ -60,7 +60,8 @@ export function mercadoPagoFailure(error: unknown) {
     return { provider: "mercado_pago", httpStatus: error.status, code: error.providerCode || "provider_error",
       message: error.providerMessage || null, causes: error.providerCauses ?? [] };
   }
-  return { provider: "gotaxi", httpStatus: null, code: error instanceof Error ? error.message : "unknown", message: null, causes: [] };
+  const code = error instanceof Error && /^[a-z0-9_]{3,80}$/.test(error.message) ? error.message : "server_error";
+  return { provider: "gotaxi", httpStatus: null, code, message: null, causes: [] };
 }
 async function mp(path: string, token: string, options: RequestInit = {}) {
   const response = await fetch(`https://api.mercadopago.com${path}`, { ...options, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(options.headers || {}) } });
@@ -370,7 +371,7 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
     external_reference: locked.external_reference,
     notification_url: `${publicApiBaseUrl()}/api/payments/webhook/mercado-pago`,
     metadata: { transaction_id: locked.id, motorista_id: sellerId },
-    marketplace_fee: platformFeeCents / 100,
+    application_fee: platformFeeCents / 100,
   };
   try {
     if (locked.method === "pix") {
@@ -1491,7 +1492,7 @@ router.post("/pdv/pedidos/:pedidoId/charge", requirePartner, async (req, res) =>
           notification_url: notificationUrl,
           payment_method_id: "pix",
           payer: { email: `pdv-${empresaId}-${pedidoId}@clientes.gotaxi.app` },
-          marketplace_fee: feeCents / 100,
+          application_fee: feeCents / 100,
           metadata: { transaction_id: row.id, empresa_id: empresaId, pedido_id: pedidoId },
         }),
       });
