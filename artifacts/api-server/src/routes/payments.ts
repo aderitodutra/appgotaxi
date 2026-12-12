@@ -55,6 +55,13 @@ class MercadoPagoApiError extends Error {
     super(`Mercado Pago request failed (${status}${providerCode ? `: ${providerCode}` : ""})`);
   }
 }
+export function mercadoPagoFailure(error: unknown) {
+  if (error instanceof MercadoPagoApiError) {
+    return { provider: "mercado_pago", httpStatus: error.status, code: error.providerCode || "provider_error",
+      message: error.providerMessage || null, causes: error.providerCauses ?? [] };
+  }
+  return { provider: "gotaxi", httpStatus: null, code: error instanceof Error ? error.message : "unknown", message: null, causes: [] };
+}
 async function mp(path: string, token: string, options: RequestInit = {}) {
   const response = await fetch(`https://api.mercadopago.com${path}`, { ...options, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(options.headers || {}) } });
   const body: any = await response.json().catch(() => ({}));
@@ -328,7 +335,9 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
   const platformFeeCents = Number(metadata.marketplaceFeeCents);
   if (Number(metadata.motoristaId) !== sellerId || !String(metadata.sellerMercadoPagoUserId || "") ||
     !Number.isInteger(platformFeeCents) || platformFeeCents < 0 || platformFeeCents > Number(locked.gross_amount_cents)) {
-    await db.execute(sql`UPDATE payment_transactions SET status = 'pending', updated_at = NOW() WHERE id = ${locked.id} AND status = 'processing'`);
+    await db.execute(sql`UPDATE payment_transactions SET status = 'pending',
+      metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ paymentFailure: mercadoPagoFailure(new Error("marketplace_commission_snapshot_required")) })}::jsonb,
+      updated_at = NOW() WHERE id = ${locked.id} AND status = 'processing'`);
     throw new Error("marketplace_commission_snapshot_required");
   }
   const token = await sellerAccessToken(sellerId, String(metadata.sellerMercadoPagoUserId));
@@ -422,22 +431,20 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
     const result = { ...locked, provider_payment_id: String(payment.id), status: normalizedStatus, pix: normalizedStatus === "pending" ? pix : null };
     return result;
   } catch (error) {
+    const details = mercadoPagoFailure(error);
+    console.error(`[pagamento ${module} #${referenceId}] ${locked.method} falhou:`, JSON.stringify(details));
     if (error instanceof MercadoPagoApiError && (error.status === 401 || error.status === 403)) {
       await invalidateSellerConnection(sellerId, error.providerCode || String(error.status));
     }
-    if (locked.method === "card" && error instanceof MercadoPagoApiError && [400, 422].includes(error.status)) {
-      const failure = { provider: "mercado_pago", httpStatus: error.status, code: "marketplace_card_token_incompatible" };
+    if (locked.method === "card" && error instanceof MercadoPagoApiError && [400, 404, 422].includes(error.status)) {
+      const failure = { ...details, code: "marketplace_card_token_incompatible", providerCode: details.code };
       await db.execute(sql`UPDATE payment_transactions SET status = 'rejected', encrypted_payment_token = NULL,
         metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ paymentFailure: failure })}::jsonb,
         updated_at = NOW() WHERE id = ${locked.id} AND status = 'processing'`);
       return { ...locked, status: "rejected", failure: failure.code };
     }
     if (locked.method === "card" && error instanceof MercadoPagoApiError && error.status === 402) {
-      const failure = {
-        provider: "mercado_pago",
-        httpStatus: 402,
-        code: error.providerCode || "payment_required",
-      };
+      const failure = { ...details, code: error.providerCode || "payment_required" };
       await db.execute(sql`UPDATE payment_transactions SET status = 'rejected',
         encrypted_payment_token = NULL,
         metadata = (COALESCE(metadata, '{}'::jsonb) - 'paymentFailure') || ${JSON.stringify({ paymentFailure: failure })}::jsonb,
@@ -446,7 +453,9 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
     }
     // Transport errors and provider 5xx responses are indeterminate. Retain the
     // encrypted one-use token and stable idempotency key for a safe retry.
-    await db.execute(sql`UPDATE payment_transactions SET status = 'pending', updated_at = NOW() WHERE id = ${locked.id} AND status = 'processing'`);
+    await db.execute(sql`UPDATE payment_transactions SET status = 'pending',
+      metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ paymentFailure: details })}::jsonb,
+      updated_at = NOW() WHERE id = ${locked.id} AND status = 'processing'`);
     throw error;
   }
 }
@@ -901,7 +910,8 @@ router.post("/checkout", requireCustomer, async (req, res) => {
             provider_order_id = NULL, provider_payment_id = NULL,
             external_reference = ${externalReference}, idempotency_key = ${idempotencyKey},
             encrypted_payment_token = ${encryptToken(paymentToken)},
-            metadata = ${JSON.stringify({ ...cardMetadata, ...marketplaceMetadata })}::jsonb, updated_at = NOW()
+            metadata = jsonb_strip_nulls(jsonb_build_object('sellerMercadoPagoUserId', metadata->'sellerMercadoPagoUserId'))
+              || ${JSON.stringify({ ...cardMetadata, ...marketplaceMetadata })}::jsonb, updated_at = NOW()
             WHERE id = ${current.id} AND status = 'rejected' RETURNING id`);
           return { row: reset.rows[0], reset: true };
         }
