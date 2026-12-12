@@ -2660,9 +2660,9 @@ router.post("/corrida/:id/cancelar", async (req: Request, res: Response) => {
           WHERE module = 'motorista' AND reference_id = ${String(row.corrida_id)} FOR UPDATE`);
         if (intents.rows.length !== 1) return { error: "payment_intent_required", status: 409 };
         const intent = intents.rows[0] as any;
-        if (String(intent.status) !== "pending") return { error: "payment_not_cancellable", status: 409 };
-        await tx.execute(sql`UPDATE payment_transactions SET status = 'cancelled',
-          metadata = COALESCE(metadata, '{}'::jsonb) - 'pix', updated_at = NOW() WHERE id = ${intent.id} AND status = 'pending'`);
+        if (!["pending", "rejected", "cancelled"].includes(String(intent.status))) return { error: "payment_not_cancellable", status: 409 };
+        await tx.execute(sql`UPDATE payment_transactions SET status = 'cancelled', encrypted_payment_token = NULL,
+          metadata = COALESCE(metadata, '{}'::jsonb) - 'pix', updated_at = NOW() WHERE id = ${intent.id} AND status IN ('pending', 'rejected')`);
       }
       const service = await tx.execute(sql`UPDATE corridas SET status = 'cancelada', cancelado_em = NOW()
         WHERE id = ${row.corrida_id} AND status IN ('aguardando','aceita','a_caminho','chegou_destino','em_andamento') RETURNING id`);
