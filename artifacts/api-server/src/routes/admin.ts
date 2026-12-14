@@ -951,7 +951,7 @@ router.post("/repasses/manual/:profissionalId/pagar", requireAdmin, async (req, 
         WHERE i.repasse_id IS NULL AND i.profissional_id = ${profissionalId}
           AND i.id IN (${sql.join(ids.map((id: number) => sql`${id}`), sql`, `)})`);
       const rows = pendentes.rows as any[];
-      if (!rows.length) return null;
+      if (!rows.length || rows.length !== new Set(ids).size) return null;
       const total = rows.reduce((sum, r) => sum + Number(r.profissional_cents), 0);
       const inserted = await tx.execute(sql`INSERT INTO repasses_manuais (profissional_id, valor_cents, quantidade, observacao)
         VALUES (${profissionalId}, ${total}, ${rows.length}, ${observacao}) RETURNING *`);
