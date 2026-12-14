@@ -8,6 +8,7 @@ type RepassePDV = {
   valor_repasse: string; status: string;
   pago_em?: string; criado_em: string;
   comprovante_path?: string; comprovante_enviado_em?: string; comprovante_observacao?: string;
+  modulos_ativos?: string[] | null;
 };
 
 type RepassePro = {
@@ -30,6 +31,30 @@ const TIPO_LABELS: Record<string, string> = {
   delivery:   "🍔 Delivery",
   entregador: "📦 Entregadores",
 };
+
+const MODULOS_REPASSE: { id: string; label: string; pro?: string }[] = [
+  { id: "motorista", label: "🚗 Corridas", pro: "motorista" },
+  { id: "entrega", label: "📦 Entregas", pro: "entregador" },
+  { id: "delivery", label: "🛵 Boy Delivery", pro: "delivery" },
+  { id: "food", label: "🍔 Alimentação" },
+  { id: "ecommerce", label: "🛍️ E-commerce" },
+  { id: "servicos", label: "🔧 Serviços" },
+  { id: "passagens", label: "🎟️ Passagens" },
+  { id: "tur", label: "🚌 Tur Viagens" },
+];
+
+function AbasModulos({ abas, atual, onChange }: { abas: { id: string; label: string }[]; atual: string; onChange: (id: string) => void }) {
+  return (
+    <div className="flex gap-1 bg-secondary/50 p-1 rounded-xl w-fit flex-wrap">
+      {abas.map(a => (
+        <button key={a.id} onClick={() => onChange(a.id)}
+          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${atual === a.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+          {a.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function fmtDate(d: string) { return new Date(d).toLocaleDateString("pt-BR"); }
 function fmtBRL(v: number | string) { return `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}` }
@@ -63,8 +88,9 @@ function ComprovanteModal({ url, nome, onClose }: { url: string; nome: string; o
   );
 }
 
-function TabelaPDV({ token }: { token: string | null }) {
-  const [repasses, setRepasses] = useState<RepassePDV[]>([]);
+function TabelaPDV({ token, modulo }: { token: string | null; modulo?: string }) {
+  const [todosRepasses, setRepasses] = useState<RepassePDV[]>([]);
+  const repasses = modulo ? todosRepasses.filter(r => Array.isArray(r.modulos_ativos) && r.modulos_ativos.includes(modulo)) : todosRepasses;
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState("todos");
   const [atualizando, setAtualizando] = useState<number | null>(null);
@@ -222,7 +248,7 @@ function TabelaPDV({ token }: { token: string | null }) {
   );
 }
 
-function TabelaPro({ token }: { token: string | null }) {
+function TabelaPro({ token, tipo }: { token: string | null; tipo?: string }) {
   const [repasses, setRepasses] = useState<RepassePro[]>([]);
   const [loading, setLoading] = useState(true);
   const [tipoTab, setTipoTab] = useState("todos");
@@ -254,7 +280,8 @@ function TabelaPro({ token }: { token: string | null }) {
     setAtualizando(null);
   };
 
-  const byTipo = tipoTab === "todos" ? repasses : repasses.filter(r => r.tipo_profissional === tipoTab);
+  const tipoAtual = tipo ?? tipoTab;
+  const byTipo = tipoAtual === "todos" ? repasses : repasses.filter(r => r.tipo_profissional === tipoAtual);
   const filtered = byTipo.filter(r => filterStatus === "todos" || r.status === filterStatus);
 
   const totalPendente = byTipo.filter(r => r.status === "pendente").reduce((s, r) => s + Number(r.valor_repasse), 0);
@@ -266,14 +293,14 @@ function TabelaPro({ token }: { token: string | null }) {
   return (
     <div className="space-y-4">
       {/* Sub-tabs por módulo */}
-      <div className="flex gap-2 flex-wrap">
+      {!tipo && <div className="flex gap-2 flex-wrap">
         {TIPOS.map(t => (
           <button key={t} onClick={() => setTipoTab(t)}
             className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${tipoTab === t ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
             {t === "todos" ? `Todos (${repasses.length})` : `${TIPO_LABELS[t]} (${repasses.filter(r => r.tipo_profissional === t).length})`}
           </button>
         ))}
-      </div>
+      </div>}
 
       {/* Stats */}
       <div className="grid grid-cols-3 gap-4">
@@ -406,7 +433,7 @@ type RepasseManualPendente = {
   total_cents: number; itens: RepasseManualItem[];
 };
 type RepasseManualPago = {
-  id: number; profissional_id: number; profissional_nome: string; valor_cents: number; quantidade: number;
+  id: number; profissional_id: number; profissional_nome: string; tipo_profissional?: string; valor_cents: number; quantidade: number;
   observacao?: string; pago_em: string; itens: RepasseManualItem[];
 };
 
@@ -444,9 +471,21 @@ function ItensManual({ itens }: { itens: RepasseManualItem[] }) {
   );
 }
 
-function TabelaManual({ token }: { token: string | null }) {
-  const [pendentes, setPendentes] = useState<RepasseManualPendente[]>([]);
-  const [pagos, setPagos] = useState<RepasseManualPago[]>([]);
+function moduloItem(tipoProfissional: string | undefined, i: RepasseManualItem) {
+  if (i.module === "motorista") return "motorista";
+  return tipoProfissional === "delivery" ? "delivery" : "entrega";
+}
+
+function TabelaManual({ token, modulo }: { token: string | null; modulo: string }) {
+  const [todosPendentes, setPendentes] = useState<RepasseManualPendente[]>([]);
+  const [todosPagos, setPagos] = useState<RepasseManualPago[]>([]);
+  const pendentes = todosPendentes
+    .map(p => {
+      const itens = p.itens.filter(i => moduloItem(p.tipo_profissional, i) === modulo);
+      return { ...p, itens, total_cents: itens.reduce((s, i) => s + Number(i.profissional_cents), 0) };
+    })
+    .filter(p => p.itens.length);
+  const pagos = todosPagos.filter(r => r.itens.some(i => moduloItem(r.tipo_profissional, i) === modulo));
   const [loading, setLoading] = useState(true);
   const [aberto, setAberto] = useState<string | null>(null);
   const [atualizando, setAtualizando] = useState<number | null>(null);
@@ -488,8 +527,8 @@ function TabelaManual({ token }: { token: string | null }) {
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
-        Corridas e entregas pagas com cartão salvo ou Carteira entram na conta Mercado Pago da GoTaxi.
-        O valor do motorista (92% no cartão, 96% na Carteira) precisa ser repassado manualmente.
+        Pagamentos com cartão salvo ou Carteira entram na conta Mercado Pago da GoTaxi.
+        O valor do profissional (92% no cartão, 96% na Carteira) precisa ser repassado manualmente.
       </p>
       <div className="grid grid-cols-2 gap-4">
         <div className="bg-card border border-yellow-500/20 rounded-xl p-4">
@@ -553,45 +592,47 @@ function TabelaManual({ token }: { token: string | null }) {
 
 export default function Repasses() {
   const { token } = useAuth();
-  const [tab, setTab] = useState<"pdv" | "pro">("pdv");
+  const [aba, setAba] = useState("motorista");
+  const modulo = MODULOS_REPASSE.find(m => m.id === aba)!;
 
   return (
     <div className="space-y-6 max-w-6xl">
       <div>
         <h1 className="text-2xl font-bold text-foreground">Repasses a receber</h1>
         <p className="text-muted-foreground text-sm mt-1">
-          Taxa de 3% que empresas e motoristas devem à GoTaxi pelo que receberam direto. Vencimento toda segunda-feira.
+          Taxa de 3% que empresas e profissionais devem à GoTaxi pelo que receberam direto. Vencimento toda segunda-feira.
         </p>
       </div>
-
-      <div className="flex gap-1 bg-secondary/50 p-1 rounded-xl w-fit">
-        <button onClick={() => setTab("pdv")}
-          className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-all ${tab === "pdv" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-          🏪 Empresas (PDV)
-        </button>
-        <button onClick={() => setTab("pro")}
-          className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-all ${tab === "pro" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-          🚗 Motoristas e Entregadores
-        </button>
-      </div>
-
-      {tab === "pdv" ? <TabelaPDV token={token} /> : <TabelaPro token={token} />}
+      <AbasModulos abas={MODULOS_REPASSE} atual={aba} onChange={setAba} />
+      {modulo.pro ? <TabelaPro token={token} tipo={modulo.pro} /> : (
+        <div className="space-y-3">
+          <p className="text-xs text-muted-foreground">Empresas com o módulo {modulo.label} ativo. O valor semanal de cada empresa soma todos os módulos dela.</p>
+          <TabelaPDV token={token} modulo={modulo.id} />
+        </div>
+      )}
     </div>
   );
 }
 
 export function RepassesPagar() {
   const { token } = useAuth();
+  const [aba, setAba] = useState("motorista");
+  const modulo = MODULOS_REPASSE.find(m => m.id === aba)!;
 
   return (
     <div className="space-y-6 max-w-6xl">
       <div>
         <h1 className="text-2xl font-bold text-foreground">Repasses a pagar</h1>
         <p className="text-muted-foreground text-sm mt-1">
-          Corridas e entregas pagas com Cartão ou Carteira: a GoTaxi recebeu o valor e deve repassar a parte do motorista ou entregador.
+          Pagamentos com Cartão ou Carteira: a GoTaxi recebeu o valor e deve repassar a parte do profissional ou da empresa.
         </p>
       </div>
-      <TabelaManual token={token} />
+      <AbasModulos abas={MODULOS_REPASSE} atual={aba} onChange={setAba} />
+      {modulo.pro ? <TabelaManual token={token} modulo={modulo.id} /> : (
+        <div className="bg-card border border-border rounded-xl p-6 text-sm text-muted-foreground">
+          {modulo.label}: este módulo ainda não recebe pagamento por Cartão ou Carteira na conta da GoTaxi, então não há valores a repassar.
+        </div>
+      )}
     </div>
   );
 }

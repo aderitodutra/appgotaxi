@@ -563,7 +563,7 @@ router.get("/repasses", requireAdmin, async (_req, res) => {
     }
 
     const rows = await db.execute(`
-      SELECT r.*, e.nome as empresa_nome, e.ativo as empresa_ativa
+      SELECT r.*, e.nome as empresa_nome, e.ativo as empresa_ativa, e.modulos_ativos
       FROM repasses r
       LEFT JOIN empresas e ON e.id = r.empresa_id
       ORDER BY r.semana_inicio DESC, e.nome
@@ -915,7 +915,7 @@ router.get("/repasses/manual", requireAdmin, async (_req, res) => {
     const itens = await db.execute(sql`SELECT * FROM (${REPASSE_MANUAL_ITENS}) i
       WHERE i.repasse_id IS NULL OR i.repasse_id IN (SELECT id FROM repasses_manuais ORDER BY id DESC LIMIT 200)
       ORDER BY i.updated_at DESC`);
-    const pagos = await db.execute(sql`SELECT r.*, m.nome AS profissional_nome FROM repasses_manuais r
+    const pagos = await db.execute(sql`SELECT r.*, m.nome AS profissional_nome, m.tipo_profissional FROM repasses_manuais r
       LEFT JOIN motoristas_app m ON m.id = r.profissional_id ORDER BY r.id DESC LIMIT 200`);
     const pros = await db.execute(sql`SELECT id, nome, telefone, tipo_profissional, pix_tipo, pix_chave FROM motoristas_app
       WHERE id IN (SELECT DISTINCT (metadata->>'motoristaId')::int FROM payment_transactions
