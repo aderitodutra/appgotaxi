@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { ensurePushTables } from "../lib/ensurePushTables";
+import { verifyCustomerToken } from "../lib/customerToken";
 
 const router: IRouter = Router();
 
@@ -31,7 +32,7 @@ router.post("/push-token", async (req, res) => {
     if (typeof pushToken !== "string" || !pushToken) return res.status(400).json({ error: "bad_request", message: "pushToken obrigatório" });
 
     let usuarioId: number | null = null;
-    if (authToken) usuarioId = decodeClienteToken(authToken);
+    if (typeof authToken === "string" && authToken) usuarioId = verifyCustomerToken(authToken);
 
     await db.execute(sql`
       INSERT INTO push_tokens (usuario_id, token, plataforma, modulos, ativo, atualizado_em)
