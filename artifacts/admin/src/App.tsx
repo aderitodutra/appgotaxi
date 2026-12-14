@@ -9,7 +9,7 @@ import EmpresasCorporativas from "@/pages/EmpresasCorporativas";
 import Usuarios from "@/pages/Usuarios";
 import Pedidos from "@/pages/Pedidos";
 import Modulos from "@/pages/Modulos";
-import Repasses, { RepassesMotoristas } from "@/pages/Repasses";
+import Repasses, { RepassesPagar } from "@/pages/Repasses";
 import Configuracoes from "@/pages/Configuracoes";
 import Corridas from "@/pages/Corridas";
 import Motoristas from "@/pages/Motoristas";
@@ -70,7 +70,7 @@ function AppRoutes() {
         <Route path="/empresas-corporativas" component={EmpresasCorporativas} />
         <Route path="/usuarios" component={Usuarios} />
         <Route path="/pedidos" component={Pedidos} />
-        <Route path="/repasses-motoristas" component={RepassesMotoristas} />
+        <Route path="/repasses-pagar" component={RepassesPagar} />
         <Route path="/repasses" component={Repasses} />
         <Route path="/corridas" component={Corridas} />
         <Route path="/motoristas" component={Motoristas} />

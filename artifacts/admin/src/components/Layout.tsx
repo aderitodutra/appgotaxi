@@ -86,8 +86,8 @@ function getPageLabel(location: string): string {
   if (location.startsWith("/alimentos")) return "Alimentação";
   if (location.startsWith("/usuarios")) return "Usuários";
   if (location.startsWith("/pedidos")) return "Pedidos";
-  if (location.startsWith("/repasses-motoristas")) return "Repasses — Motoristas e Entregadores";
-  if (location.startsWith("/repasses")) return "Repasses — Empresas";
+  if (location.startsWith("/repasses-pagar")) return "Repasses a pagar";
+  if (location.startsWith("/repasses")) return "Repasses a receber";
   if (location.startsWith("/corridas")) return "Corridas";
   if (location.startsWith("/motoristas-docs")) return "Motoristas — Documentos";
   if (location.startsWith("/motoristas")) return "Motoristas";
@@ -351,17 +351,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          {/* Repasses de motoristas e entregadores */}
-          <Link href="/repasses-motoristas">
-            <a onClick={closeSidebar}
-              className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                location.startsWith("/repasses-motoristas") ? "bg-primary/15 text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
-              }`}>
-              <span className={location.startsWith("/repasses-motoristas") ? "text-primary" : "text-muted-foreground"}><IconRepasses /></span>
-              Repasses
-            </a>
-          </Link>
-
           {/* Boy Delivery com submenu */}
           <div>
             <div className="flex items-center">
@@ -508,13 +497,23 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <div className="pt-3 pb-1">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest px-3 mb-2">Financeiro</p>
           </div>
+          {/* Repasses a pagar */}
+          <Link href="/repasses-pagar">
+            <a onClick={closeSidebar}
+              className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                location.startsWith("/repasses-pagar") ? "bg-primary/15 text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
+              }`}>
+              <span className={location.startsWith("/repasses-pagar") ? "text-primary" : "text-muted-foreground"}><IconRepasses /></span>
+              Repasses a pagar
+            </a>
+          </Link>
           <Link href="/repasses">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                 location === "/repasses" || location.startsWith("/repasses/") ? "bg-primary/15 text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
               }`}>
               <span className={location === "/repasses" || location.startsWith("/repasses/") ? "text-primary" : "text-muted-foreground"}><IconRepasses /></span>
-              Repasses Empresas
+              Repasses a receber
             </a>
           </Link>
           <Link href="/configuracoes-sistema?tab=mercadopago">

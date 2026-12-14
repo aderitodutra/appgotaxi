@@ -553,45 +553,45 @@ function TabelaManual({ token }: { token: string | null }) {
 
 export default function Repasses() {
   const { token } = useAuth();
+  const [tab, setTab] = useState<"pdv" | "pro">("pdv");
 
   return (
     <div className="space-y-6 max-w-6xl">
       <div>
-        <h1 className="text-2xl font-bold text-foreground">Repasses — Empresas</h1>
+        <h1 className="text-2xl font-bold text-foreground">Repasses a receber</h1>
         <p className="text-muted-foreground text-sm mt-1">
-          Gestão de taxas e pagamentos semanais das empresas (PDV). Taxa: 3% dos ganhos. Vencimento toda segunda-feira.
-        </p>
-      </div>
-      <TabelaPDV token={token} />
-    </div>
-  );
-}
-
-export function RepassesMotoristas() {
-  const { token } = useAuth();
-  const [tab, setTab] = useState<"manual" | "pro">("manual");
-
-  return (
-    <div className="space-y-6 max-w-6xl">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground">Repasses — Motoristas e Entregadores</h1>
-        <p className="text-muted-foreground text-sm mt-1">
-          Cartão e Carteira: valores que a GoTaxi recebeu e deve pagar ao profissional. Taxa semanal: 3% que o profissional deve à GoTaxi pelas corridas recebidas direto (dinheiro, Pix direto, maquininha).
+          Taxa de 3% que empresas e motoristas devem à GoTaxi pelo que receberam direto. Vencimento toda segunda-feira.
         </p>
       </div>
 
       <div className="flex gap-1 bg-secondary/50 p-1 rounded-xl w-fit">
-        <button onClick={() => setTab("manual")}
-          className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-all ${tab === "manual" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-          💳 A pagar (Cartão e Carteira)
+        <button onClick={() => setTab("pdv")}
+          className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-all ${tab === "pdv" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+          🏪 Empresas (PDV)
         </button>
         <button onClick={() => setTab("pro")}
           className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-all ${tab === "pro" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-          🚗 A receber (taxa semanal 3%)
+          🚗 Motoristas e Entregadores
         </button>
       </div>
 
-      {tab === "manual" ? <TabelaManual token={token} /> : <TabelaPro token={token} />}
+      {tab === "pdv" ? <TabelaPDV token={token} /> : <TabelaPro token={token} />}
+    </div>
+  );
+}
+
+export function RepassesPagar() {
+  const { token } = useAuth();
+
+  return (
+    <div className="space-y-6 max-w-6xl">
+      <div>
+        <h1 className="text-2xl font-bold text-foreground">Repasses a pagar</h1>
+        <p className="text-muted-foreground text-sm mt-1">
+          Corridas e entregas pagas com Cartão ou Carteira: a GoTaxi recebeu o valor e deve repassar a parte do motorista ou entregador.
+        </p>
+      </div>
+      <TabelaManual token={token} />
     </div>
   );
 }
