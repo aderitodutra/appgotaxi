@@ -32,15 +32,14 @@ const TIPO_LABELS: Record<string, string> = {
   entregador: "📦 Entregadores",
 };
 
-const MODULOS_REPASSE: { id: string; label: string; pro?: string }[] = [
+const MODULOS_REPASSE: { id: string; label: string; pro?: string; empresa?: string[] }[] = [
   { id: "motorista", label: "🚗 Corridas", pro: "motorista" },
   { id: "entrega", label: "📦 Entregas", pro: "entregador" },
   { id: "delivery", label: "🛵 Boy Delivery", pro: "delivery" },
   { id: "food", label: "🍔 Alimentação" },
   { id: "ecommerce", label: "🛍️ E-commerce" },
   { id: "servicos", label: "🔧 Serviços" },
-  { id: "passagens", label: "🎟️ Passagens" },
-  { id: "tur", label: "🚌 Tur Viagens" },
+  { id: "tur", label: "🚌 Tur Viagens", empresa: ["passagens", "tur"] },
   { id: "empresas", label: "🏪 Todas as empresas" },
 ];
 
@@ -89,9 +88,9 @@ function ComprovanteModal({ url, nome, onClose }: { url: string; nome: string; o
   );
 }
 
-function TabelaPDV({ token, modulo }: { token: string | null; modulo?: string }) {
+function TabelaPDV({ token, modulos }: { token: string | null; modulos?: string[] }) {
   const [todosRepasses, setRepasses] = useState<RepassePDV[]>([]);
-  const repasses = modulo ? todosRepasses.filter(r => Array.isArray(r.modulos_ativos) && r.modulos_ativos.includes(modulo)) : todosRepasses;
+  const repasses = modulos ? todosRepasses.filter(r => Array.isArray(r.modulos_ativos) && r.modulos_ativos.some(m => modulos.includes(m))) : todosRepasses;
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState("todos");
   const [atualizando, setAtualizando] = useState<number | null>(null);
@@ -610,7 +609,7 @@ export default function Repasses() {
           <p className="text-xs text-muted-foreground">
             {modulo.id === "empresas" ? "Todas as empresas." : `Empresas com o módulo ${modulo.label} ativo.`} O valor semanal de cada empresa soma todos os módulos dela.
           </p>
-          <TabelaPDV token={token} modulo={modulo.id === "empresas" ? undefined : modulo.id} />
+          <TabelaPDV token={token} modulos={modulo.id === "empresas" ? undefined : modulo.empresa ?? [modulo.id]} />
         </div>
       )}
     </div>
