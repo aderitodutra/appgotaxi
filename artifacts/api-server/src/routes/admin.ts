@@ -962,7 +962,7 @@ router.post("/repasses/manual/:profissionalId/pagar", requireAdmin, async (req, 
       await tx.execute(sql`UPDATE payment_transactions SET metadata = COALESCE(metadata, '{}'::jsonb)
         || jsonb_build_object('repasseManualId', ${String(repasse.id)}::text, 'repasseManualEm', NOW()::text)
         WHERE id IN (${sql.join(rows.map(r => sql`${Number(r.id)}`), sql`, `)})`);
-      await tx.execute(sql`UPDATE motoristas_app SET saldo = COALESCE(saldo, 0) - ${total / 100} WHERE id = ${profissionalId}`);
+      await tx.execute(sql`UPDATE motoristas_app SET saldo = ROUND((COALESCE(saldo, 0) - ${total / 100})::numeric, 2) WHERE id = ${profissionalId}`);
       return repasse;
     });
     if (!result) return res.status(409).json({ error: "nothing_to_pay" });
