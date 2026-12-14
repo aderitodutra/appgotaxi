@@ -334,7 +334,8 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
   if (!sellerId) throw new Error("service_seller_not_assigned");
   const metadata = (locked.metadata || {}) as Record<string, unknown>;
   // Cartão salvo pertence ao customer da GoTaxi: cobra na conta da GoTaxi, sem split.
-  const gotaxiCharge = locked.method === "card";
+  const gotaxiCharge = locked.method === "card" &&
+    (metadata.chargeAccount === "gotaxi" || (!locked.provider_payment_id && !locked.provider_order_id));
   const platformFeeCents = Number(metadata.marketplaceFeeCents);
   if (Number(metadata.motoristaId) !== sellerId || (!gotaxiCharge && (!String(metadata.sellerMercadoPagoUserId || "") ||
     !Number.isInteger(platformFeeCents) || platformFeeCents < 0 || platformFeeCents > Number(locked.gross_amount_cents)))) {
