@@ -924,8 +924,11 @@ router.get("/repasses/manual", requireAdmin, async (_req, res) => {
     for (const p of pros.rows as any[]) byPro.set(Number(p.id), { ...p, total_cents: 0, itens: [] });
     for (const i of itens.rows as any[]) {
       if (i.repasse_id !== null) continue;
-      const pro = byPro.get(Number(i.profissional_id));
-      if (!pro) continue;
+      let pro = byPro.get(Number(i.profissional_id));
+      if (!pro) {
+        pro = { id: Number(i.profissional_id), nome: `Profissional #${i.profissional_id} (excluído)`, total_cents: 0, itens: [] };
+        byPro.set(pro.id, pro);
+      }
       pro.total_cents += Number(i.profissional_cents);
       pro.itens.push(i);
     }
