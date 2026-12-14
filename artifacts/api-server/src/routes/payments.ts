@@ -258,7 +258,7 @@ export async function settleServiceEarning(module: "motorista" | "entrega", refe
     }
     let mercadoPagoCents = 0;
     if (transactionRow?.payment_source === "mercado_pago") {
-      // Cartão: o split já enviou platform_fee_cents (taxa do app) à GoTaxi; o Mercado Pago desconta a taxa dele do motorista.
+      // Pix: o split já enviou platform_fee_cents à GoTaxi. Cartão: cobrado na conta da GoTaxi, o motorista recebe o líquido no saldo.
       mercadoPagoCents = divisaoServico(Number(transactionRow.gross_amount_cents), "mercado_pago", 0, transactionRow.method).mercadoPagoCents;
       await tx.execute(sql`UPDATE payment_transactions SET
         metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ appFeeCents: feeCents, mercadoPagoFeeCents: mercadoPagoCents, profissionalCents: Number(transactionRow.gross_amount_cents) - feeCents - mercadoPagoCents })}::jsonb,
@@ -333,15 +333,30 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
   const sellerId = await assignedServiceSeller(module, referenceId);
   if (!sellerId) throw new Error("service_seller_not_assigned");
   const metadata = (locked.metadata || {}) as Record<string, unknown>;
+  // Cartão salvo pertence ao customer da GoTaxi: cobra na conta da GoTaxi, sem split.
+  const gotaxiCharge = locked.method === "card";
   const platformFeeCents = Number(metadata.marketplaceFeeCents);
-  if (Number(metadata.motoristaId) !== sellerId || !String(metadata.sellerMercadoPagoUserId || "") ||
-    !Number.isInteger(platformFeeCents) || platformFeeCents < 0 || platformFeeCents > Number(locked.gross_amount_cents)) {
+  if (Number(metadata.motoristaId) !== sellerId || (!gotaxiCharge && (!String(metadata.sellerMercadoPagoUserId || "") ||
+    !Number.isInteger(platformFeeCents) || platformFeeCents < 0 || platformFeeCents > Number(locked.gross_amount_cents)))) {
     await db.execute(sql`UPDATE payment_transactions SET status = 'pending',
       metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ paymentFailure: mercadoPagoFailure(new Error("marketplace_commission_snapshot_required")) })}::jsonb,
       updated_at = NOW() WHERE id = ${locked.id} AND status = 'processing'`);
     throw new Error("marketplace_commission_snapshot_required");
   }
-  const token = await sellerAccessToken(sellerId, String(metadata.sellerMercadoPagoUserId));
+  let token: string;
+  try {
+    token = gotaxiCharge ? await globalAccessToken() : await sellerAccessToken(sellerId, String(metadata.sellerMercadoPagoUserId));
+    if (!token) throw new Error("mercado_pago_not_configured");
+  } catch (error) {
+    await db.execute(sql`UPDATE payment_transactions SET status = 'pending',
+      metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ paymentFailure: mercadoPagoFailure(error) })}::jsonb,
+      updated_at = NOW() WHERE id = ${locked.id} AND status = 'processing'`);
+    throw error;
+  }
+  if (gotaxiCharge && metadata.chargeAccount !== "gotaxi") {
+    await db.execute(sql`UPDATE payment_transactions SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"chargeAccount":"gotaxi"}'::jsonb
+      WHERE id = ${locked.id}`);
+  }
   if (locked.method === "card" && locked.provider_order_id) {
     try {
       const existing = await mp(`/v1/orders/${encodeURIComponent(String(locked.provider_order_id))}`, token);
@@ -371,8 +386,8 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
     external_reference: locked.external_reference,
     notification_url: `${publicApiBaseUrl()}/api/payments/webhook/mercado-pago`,
     metadata: { transaction_id: locked.id, motorista_id: sellerId },
-    application_fee: platformFeeCents / 100,
   };
+  if (!gotaxiCharge) payload.application_fee = platformFeeCents / 100;
   try {
     if (locked.method === "pix") {
       payload.payment_method_id = "pix";
@@ -381,7 +396,9 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
       // The SDK/CardForm token is one-use. Never submit the platform's saved
       // customer/card identifiers to an OAuth seller account.
       payload.token = decryptToken(locked.encrypted_payment_token);
-      payload.payer = { email: String(metadata.payerEmail || "customer@gotaxi.app") };
+      payload.payer = gotaxiCharge && typeof metadata.mercadoPagoCustomerId === "string"
+        ? { type: "customer", id: metadata.mercadoPagoCustomerId, email: String(metadata.payerEmail || "customer@gotaxi.app") }
+        : { email: String(metadata.payerEmail || "customer@gotaxi.app") };
     } else if (locked.method === "card" && typeof metadata.mercadoPagoCustomerId === "string" &&
       typeof metadata.mercadoPagoCardId === "string" && typeof locked.encrypted_payment_token === "string") {
       const amount = (Number(locked.gross_amount_cents) / 100).toFixed(2);
@@ -434,11 +451,11 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
   } catch (error) {
     const details = mercadoPagoFailure(error);
     console.error(`[pagamento ${module} #${referenceId}] ${locked.method} falhou:`, JSON.stringify(details));
-    if (error instanceof MercadoPagoApiError && (error.status === 401 || error.status === 403)) {
+    if (!gotaxiCharge && error instanceof MercadoPagoApiError && (error.status === 401 || error.status === 403)) {
       await invalidateSellerConnection(sellerId, error.providerCode || String(error.status));
     }
     if (locked.method === "card" && error instanceof MercadoPagoApiError && [400, 404, 422].includes(error.status)) {
-      const failure = { ...details, code: "marketplace_card_token_incompatible", providerCode: details.code };
+      const failure = { ...details, code: "card_token_invalid", providerCode: details.code };
       await db.execute(sql`UPDATE payment_transactions SET status = 'rejected', encrypted_payment_token = NULL,
         metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ paymentFailure: failure })}::jsonb,
         updated_at = NOW() WHERE id = ${locked.id} AND status = 'processing'`);
@@ -1084,7 +1101,7 @@ router.post("/webhook/mercado-pago", async (req, res) => {
       return;
     }
     const knownSellerId = Number(knownTransaction.metadata?.motoristaId);
-    const token = ["motorista", "entrega"].includes(String(knownTransaction.module))
+    const token = ["motorista", "entrega"].includes(String(knownTransaction.module)) && knownTransaction.metadata?.chargeAccount !== "gotaxi"
       ? await sellerAccessToken(knownSellerId, String(knownTransaction.metadata?.sellerMercadoPagoUserId || ""))
       : knownTransaction.module === PDV_MODULE
         ? await empresaSellerAccessToken(Number(knownTransaction.metadata?.empresaId), String(knownTransaction.metadata?.sellerMercadoPagoUserId || ""))
