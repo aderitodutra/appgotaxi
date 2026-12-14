@@ -41,6 +41,7 @@ const MODULOS_REPASSE: { id: string; label: string; pro?: string }[] = [
   { id: "servicos", label: "🔧 Serviços" },
   { id: "passagens", label: "🎟️ Passagens" },
   { id: "tur", label: "🚌 Tur Viagens" },
+  { id: "empresas", label: "🏪 Todas as empresas" },
 ];
 
 function AbasModulos({ abas, atual, onChange }: { abas: { id: string; label: string }[]; atual: string; onChange: (id: string) => void }) {
@@ -606,8 +607,10 @@ export default function Repasses() {
       <AbasModulos abas={MODULOS_REPASSE} atual={aba} onChange={setAba} />
       {modulo.pro ? <TabelaPro token={token} tipo={modulo.pro} /> : (
         <div className="space-y-3">
-          <p className="text-xs text-muted-foreground">Empresas com o módulo {modulo.label} ativo. O valor semanal de cada empresa soma todos os módulos dela.</p>
-          <TabelaPDV token={token} modulo={modulo.id} />
+          <p className="text-xs text-muted-foreground">
+            {modulo.id === "empresas" ? "Todas as empresas." : `Empresas com o módulo ${modulo.label} ativo.`} O valor semanal de cada empresa soma todos os módulos dela.
+          </p>
+          <TabelaPDV token={token} modulo={modulo.id === "empresas" ? undefined : modulo.id} />
         </div>
       )}
     </div>
@@ -627,7 +630,7 @@ export function RepassesPagar() {
           Pagamentos com Cartão ou Carteira: a GoTaxi recebeu o valor e deve repassar a parte do profissional ou da empresa.
         </p>
       </div>
-      <AbasModulos abas={MODULOS_REPASSE} atual={aba} onChange={setAba} />
+      <AbasModulos abas={MODULOS_REPASSE.filter(m => m.id !== "empresas")} atual={aba} onChange={setAba} />
       {modulo.pro ? <TabelaManual token={token} modulo={modulo.id} /> : (
         <div className="bg-card border border-border rounded-xl p-6 text-sm text-muted-foreground">
           {modulo.label}: este módulo ainda não recebe pagamento por Cartão ou Carteira na conta da GoTaxi, então não há valores a repassar.
