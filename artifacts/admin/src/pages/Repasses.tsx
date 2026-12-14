@@ -397,9 +397,163 @@ function TabelaPro({ token }: { token: string | null }) {
   );
 }
 
+type RepasseManualItem = {
+  id: number; module: string; reference_id: string; payment_source: string; method: string;
+  gross_amount_cents: number; app_cents: number; mercado_pago_cents: number; profissional_cents: number; updated_at: string;
+};
+type RepasseManualPendente = {
+  id: number; nome: string; telefone: string; tipo_profissional: string; pix_tipo?: string; pix_chave?: string;
+  total_cents: number; itens: RepasseManualItem[];
+};
+type RepasseManualPago = {
+  id: number; profissional_id: number; profissional_nome: string; valor_cents: number; quantidade: number;
+  observacao?: string; pago_em: string; itens: RepasseManualItem[];
+};
+
+const centavos = (c: number | string) => fmtBRL(Number(c || 0) / 100);
+const formaPagamento = (i: RepasseManualItem) => i.payment_source === "wallet" ? "Carteira" : "Cartão";
+
+function ItensManual({ itens }: { itens: RepasseManualItem[] }) {
+  return (
+    <table className="w-full text-xs">
+      <thead>
+        <tr className="text-muted-foreground">
+          <th className="px-3 py-2 text-left">Data</th>
+          <th className="px-3 py-2 text-left">Serviço</th>
+          <th className="px-3 py-2 text-left">Pagamento</th>
+          <th className="px-3 py-2 text-right">Valor</th>
+          <th className="px-3 py-2 text-right">GoTaxi</th>
+          <th className="px-3 py-2 text-right">Mercado Pago</th>
+          <th className="px-3 py-2 text-right">Repassar</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-border/40">
+        {itens.map(i => (
+          <tr key={i.id}>
+            <td className="px-3 py-2 text-foreground/70">{new Date(i.updated_at).toLocaleString("pt-BR")}</td>
+            <td className="px-3 py-2 text-foreground/70">{i.module === "entrega" ? "Entrega" : "Corrida"} #{i.reference_id}</td>
+            <td className="px-3 py-2 text-foreground/70">{formaPagamento(i)}</td>
+            <td className="px-3 py-2 text-right text-foreground/70">{centavos(i.gross_amount_cents)}</td>
+            <td className="px-3 py-2 text-right text-foreground/70">{centavos(i.app_cents)}</td>
+            <td className="px-3 py-2 text-right text-foreground/70">{centavos(i.mercado_pago_cents)}</td>
+            <td className="px-3 py-2 text-right font-semibold text-foreground">{centavos(i.profissional_cents)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function TabelaManual({ token }: { token: string | null }) {
+  const [pendentes, setPendentes] = useState<RepasseManualPendente[]>([]);
+  const [pagos, setPagos] = useState<RepasseManualPago[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [aberto, setAberto] = useState<string | null>(null);
+  const [atualizando, setAtualizando] = useState<number | null>(null);
+
+  const fetch_ = async () => {
+    setLoading(true);
+    const r = await fetch(`${API}/repasses/manual`, { headers: authHeaders(token) });
+    const d = await r.json().catch(() => ({}));
+    setPendentes(Array.isArray(d.pendentes) ? d.pendentes : []);
+    setPagos(Array.isArray(d.pagos) ? d.pagos : []);
+    setLoading(false);
+  };
+  useEffect(() => { fetch_(); }, [token]);
+
+  const handlePagar = async (p: RepasseManualPendente) => {
+    const observacao = prompt(`Confirmar repasse de ${centavos(p.total_cents)} para ${p.nome}?\nPix: ${p.pix_chave || "não cadastrado"}\n\nObservação (opcional):`, "");
+    if (observacao === null) return;
+    setAtualizando(p.id);
+    const r = await fetch(`${API}/repasses/manual/${p.id}/pagar`, {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ transactionIds: p.itens.map(i => i.id), observacao }),
+    });
+    if (!r.ok) alert("Não foi possível marcar como pago. Atualize a página e tente de novo.");
+    await fetch_();
+    setAtualizando(null);
+  };
+
+  const totalPendente = pendentes.reduce((s, p) => s + p.total_cents, 0);
+  const totalPago = pagos.reduce((s, p) => s + Number(p.valor_cents), 0);
+
+  if (loading) return (
+    <div className="flex items-center justify-center h-48 text-muted-foreground gap-3">
+      <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      Carregando repasses...
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <p className="text-sm text-muted-foreground">
+        Corridas e entregas pagas com cartão salvo ou Carteira entram na conta Mercado Pago da GoTaxi.
+        O valor do motorista (92% no cartão, 96% na Carteira) precisa ser repassado manualmente.
+      </p>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="bg-card border border-yellow-500/20 rounded-xl p-4">
+          <p className="text-xl font-bold text-yellow-400">{centavos(totalPendente)}</p>
+          <p className="text-xs text-muted-foreground mt-1">a repassar para {pendentes.length} profissionais</p>
+        </div>
+        <div className="bg-card border border-green-500/20 rounded-xl p-4">
+          <p className="text-xl font-bold text-green-400">{centavos(totalPago)}</p>
+          <p className="text-xs text-muted-foreground mt-1">{pagos.length} repasses pagos</p>
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        <h2 className="font-bold text-foreground">A repassar</h2>
+        {pendentes.length === 0 && <p className="text-sm text-muted-foreground">Nenhum valor pendente.</p>}
+        {pendentes.map(p => (
+          <div key={p.id} className="bg-card border border-border rounded-xl overflow-hidden">
+            <div className="flex items-center justify-between gap-4 px-5 py-4">
+              <button onClick={() => setAberto(aberto === `p${p.id}` ? null : `p${p.id}`)} className="text-left flex-1">
+                <p className="text-sm font-semibold text-foreground">{p.nome}</p>
+                <p className="text-xs text-muted-foreground">
+                  {TIPO_LABELS[p.tipo_profissional] || p.tipo_profissional} · {p.telefone} · Pix ({p.pix_tipo || "—"}): {p.pix_chave || "não cadastrado"}
+                </p>
+                <p className="text-xs text-primary mt-1">{aberto === `p${p.id}` ? "Ocultar" : "Ver"} {p.itens.length} serviços</p>
+              </button>
+              <span className="text-lg font-bold text-foreground">{centavos(p.total_cents)}</span>
+              <button onClick={() => handlePagar(p)} disabled={atualizando === p.id}
+                className="px-3 py-1.5 rounded-lg bg-green-500/15 text-green-400 border border-green-500/20 text-xs font-semibold hover:bg-green-500/25 disabled:opacity-50">
+                {atualizando === p.id ? "..." : "Marcar como pago"}
+              </button>
+            </div>
+            {aberto === `p${p.id}` && <div className="border-t border-border"><ItensManual itens={p.itens} /></div>}
+          </div>
+        ))}
+      </div>
+
+      <div className="space-y-3">
+        <h2 className="font-bold text-foreground">Pagos</h2>
+        {pagos.length === 0 && <p className="text-sm text-muted-foreground">Nenhum repasse pago ainda.</p>}
+        {pagos.map(r => (
+          <div key={r.id} className="bg-card border border-border rounded-xl overflow-hidden">
+            <button onClick={() => setAberto(aberto === `r${r.id}` ? null : `r${r.id}`)}
+              className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left">
+              <div>
+                <p className="text-sm font-semibold text-foreground">{r.profissional_nome || `Profissional #${r.profissional_id}`}</p>
+                <p className="text-xs text-muted-foreground">
+                  Pago em {new Date(r.pago_em).toLocaleString("pt-BR")} · {r.quantidade} serviços{r.observacao ? ` · ${r.observacao}` : ""}
+                </p>
+              </div>
+              <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-green-500/15 text-green-400 border border-green-500/20">
+                {centavos(r.valor_cents)}
+              </span>
+            </button>
+            {aberto === `r${r.id}` && <div className="border-t border-border"><ItensManual itens={r.itens} /></div>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function Repasses() {
   const { token } = useAuth();
-  const [mainTab, setMainTab] = useState<"pdv" | "pro">("pdv");
+  const [mainTab, setMainTab] = useState<"pdv" | "pro" | "manual">("pdv");
 
   return (
     <div className="space-y-6 max-w-6xl">
@@ -422,9 +576,13 @@ export default function Repasses() {
           className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-all ${mainTab === "pro" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
           🚗 GoTaxi Pro
         </button>
+        <button onClick={() => setMainTab("manual")}
+          className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-all ${mainTab === "manual" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+          💳 Cartão e Carteira
+        </button>
       </div>
 
-      {mainTab === "pdv" ? <TabelaPDV token={token} /> : <TabelaPro token={token} />}
+      {mainTab === "pdv" ? <TabelaPDV token={token} /> : mainTab === "pro" ? <TabelaPro token={token} /> : <TabelaManual token={token} />}
     </div>
   );
 }

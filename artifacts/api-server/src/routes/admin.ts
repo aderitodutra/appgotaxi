@@ -885,6 +885,87 @@ router.patch("/repasses/pro/:id/bloquear", requireAdmin, async (req, res) => {
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
 
+// ── Repasse manual: cartão salvo e Carteira são pagos na conta da GoTaxi ─────
+async function ensureRepassesManuaisTable() {
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS repasses_manuais (
+    id SERIAL PRIMARY KEY,
+    profissional_id INTEGER NOT NULL,
+    valor_cents INTEGER NOT NULL,
+    quantidade INTEGER NOT NULL,
+    observacao TEXT,
+    pago_em TIMESTAMP NOT NULL DEFAULT NOW()
+  )`);
+}
+const REPASSE_MANUAL_ITENS = sql`SELECT pt.id, pt.module, pt.reference_id, pt.payment_source, pt.method,
+    pt.gross_amount_cents, (pt.metadata->>'appFeeCents')::int AS app_cents,
+    (pt.metadata->>'mercadoPagoFeeCents')::int AS mercado_pago_cents,
+    (pt.metadata->>'profissionalCents')::int AS profissional_cents,
+    (pt.metadata->>'motoristaId')::int AS profissional_id,
+    NULLIF(pt.metadata->>'repasseManualId', '')::int AS repasse_id, pt.updated_at
+  FROM payment_transactions pt
+  JOIN service_payment_settlements sps ON sps.transaction_id = pt.id
+  WHERE pt.module IN ('motorista', 'entrega') AND pt.status = 'approved'
+    AND (pt.payment_source = 'wallet' OR pt.metadata->>'chargeAccount' = 'gotaxi')
+    AND pt.metadata->>'motoristaId' IS NOT NULL AND pt.metadata->>'profissionalCents' IS NOT NULL`;
+
+// ── GET /api/admin/repasses/manual ───────────────────────────────────────────
+router.get("/repasses/manual", requireAdmin, async (_req, res) => {
+  try {
+    await ensureRepassesManuaisTable();
+    const itens = await db.execute(sql`SELECT * FROM (${REPASSE_MANUAL_ITENS}) i
+      WHERE i.repasse_id IS NULL OR i.repasse_id IN (SELECT id FROM repasses_manuais ORDER BY id DESC LIMIT 200)
+      ORDER BY i.updated_at DESC`);
+    const pagos = await db.execute(sql`SELECT r.*, m.nome AS profissional_nome FROM repasses_manuais r
+      LEFT JOIN motoristas_app m ON m.id = r.profissional_id ORDER BY r.id DESC LIMIT 200`);
+    const pros = await db.execute(sql`SELECT id, nome, telefone, tipo_profissional, pix_tipo, pix_chave FROM motoristas_app
+      WHERE id IN (SELECT DISTINCT (metadata->>'motoristaId')::int FROM payment_transactions
+        WHERE metadata->>'motoristaId' IS NOT NULL AND (payment_source = 'wallet' OR metadata->>'chargeAccount' = 'gotaxi'))`);
+    const byPro = new Map<number, any>();
+    for (const p of pros.rows as any[]) byPro.set(Number(p.id), { ...p, total_cents: 0, itens: [] });
+    for (const i of itens.rows as any[]) {
+      if (i.repasse_id !== null) continue;
+      const pro = byPro.get(Number(i.profissional_id));
+      if (!pro) continue;
+      pro.total_cents += Number(i.profissional_cents);
+      pro.itens.push(i);
+    }
+    const pendentes = [...byPro.values()].filter(p => p.itens.length).sort((a, b) => b.total_cents - a.total_cents);
+    const historico = (pagos.rows as any[]).map(r => ({ ...r, itens: (itens.rows as any[]).filter(i => Number(i.repasse_id) === Number(r.id)) }));
+    return res.json({ pendentes, pagos: historico });
+  } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
+});
+
+// ── POST /api/admin/repasses/manual/:profissionalId/pagar ────────────────────
+router.post("/repasses/manual/:profissionalId/pagar", requireAdmin, async (req, res) => {
+  const profissionalId = Number(req.params.profissionalId);
+  const ids = Array.isArray(req.body?.transactionIds) ? req.body.transactionIds.map(Number).filter(Number.isInteger) : [];
+  const observacao = typeof req.body?.observacao === "string" ? req.body.observacao.slice(0, 500) : null;
+  if (!Number.isInteger(profissionalId) || !ids.length) return res.status(400).json({ error: "invalid_request" });
+  try {
+    await ensureRepassesManuaisTable();
+    const result = await db.transaction(async tx => {
+      const locked = await tx.execute(sql`SELECT id FROM payment_transactions
+        WHERE id IN (${sql.join(ids.map((id: number) => sql`${id}`), sql`, `)}) ORDER BY id FOR UPDATE`);
+      if (!locked.rows.length) return null;
+      const pendentes = await tx.execute(sql`SELECT * FROM (${REPASSE_MANUAL_ITENS}) i
+        WHERE i.repasse_id IS NULL AND i.profissional_id = ${profissionalId}
+          AND i.id IN (${sql.join(ids.map((id: number) => sql`${id}`), sql`, `)})`);
+      const rows = pendentes.rows as any[];
+      if (!rows.length) return null;
+      const total = rows.reduce((sum, r) => sum + Number(r.profissional_cents), 0);
+      const inserted = await tx.execute(sql`INSERT INTO repasses_manuais (profissional_id, valor_cents, quantidade, observacao)
+        VALUES (${profissionalId}, ${total}, ${rows.length}, ${observacao}) RETURNING *`);
+      const repasse = inserted.rows[0] as any;
+      await tx.execute(sql`UPDATE payment_transactions SET metadata = COALESCE(metadata, '{}'::jsonb)
+        || jsonb_build_object('repasseManualId', ${String(repasse.id)}::text, 'repasseManualEm', NOW()::text)
+        WHERE id IN (${sql.join(rows.map(r => sql`${Number(r.id)}`), sql`, `)})`);
+      return repasse;
+    });
+    if (!result) return res.status(409).json({ error: "nothing_to_pay" });
+    return res.json(result);
+  } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
+});
+
 // ── GET /api/admin/push/historico ───────────────────────────────────────────
 router.get("/push/historico", requireAdmin, async (_req, res) => {
   try {
