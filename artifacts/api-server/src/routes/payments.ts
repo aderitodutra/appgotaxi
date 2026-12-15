@@ -397,6 +397,7 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
       // The SDK/CardForm token is one-use. Never submit the platform's saved
       // customer/card identifiers to an OAuth seller account.
       payload.token = decryptToken(locked.encrypted_payment_token);
+      payload.installments = 1;
       payload.payer = gotaxiCharge && typeof metadata.mercadoPagoCustomerId === "string"
         ? { type: "customer", id: metadata.mercadoPagoCustomerId, email: String(metadata.payerEmail || "customer@gotaxi.app") }
         : { email: String(metadata.payerEmail || "customer@gotaxi.app") };
