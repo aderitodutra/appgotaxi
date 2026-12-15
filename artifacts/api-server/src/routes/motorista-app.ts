@@ -253,7 +253,7 @@ async function snapshotServiceCommission(tx: any, module: "motorista" | "entrega
   const driver = await tx.execute(sql`SELECT percentual_repasse FROM motoristas_app WHERE id = ${motoristaId} FOR UPDATE`);
   const row = driver.rows[0] as any;
   if (!row) throw new Error("service_driver_not_found");
-  const percentage = Math.min(100, Math.max(0, Number(row.percentual_repasse ?? 0)));
+  const percentage = pctApp(row.percentual_repasse);
   const split = payment.payment_source === "wallet" ? divisaoCarteira(Number(payment.gross_amount_cents), row.percentual_repasse) : null;
   const feeCents = split ? split.feeCents : Math.min(Number(payment.gross_amount_cents), Math.round(Number(payment.gross_amount_cents) * percentage / 100));
   let commissionMetadata: Record<string, unknown>;

@@ -3,7 +3,7 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { creditWallet } from "../lib/wallet";
-import { divisaoCarteira, divisaoServico } from "../lib/divisaoCarteira";
+import { divisaoCarteira, divisaoServico, pctApp } from "../lib/divisaoCarteira";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { carteiraServicosAtiva, ensureViagemSchema, liberarTaxasReservadas, registrarTaxaCancelamento } from "../lib/viagemMulher";
 import { broadcastToEmpresa } from "./pdv";
@@ -900,7 +900,7 @@ router.post("/checkout", requireCustomer, async (req, res) => {
     // Snapshot the driver's configured GoTaxi commission only when a seller is assigned.
     const stagedSellerId = await assignedServiceSeller(module as "motorista" | "entrega", referenceId);
     const stagedCommission = stagedSellerId ? await db.execute(sql`SELECT percentual_repasse FROM motoristas_app WHERE id = ${stagedSellerId} LIMIT 1`) : null;
-    const stagedPercent = stagedSellerId ? Math.min(100, Math.max(0, Number((stagedCommission?.rows[0] as any)?.percentual_repasse ?? 0))) : null;
+    const stagedPercent = stagedSellerId ? pctApp((stagedCommission?.rows[0] as any)?.percentual_repasse) : null;
     const feeCents = stagedPercent === null ? 0 : Math.min(order.amountCents, Math.round(order.amountCents * stagedPercent / 100));
     const cardMetadata = method === "card" ? {
       payerEmail,
