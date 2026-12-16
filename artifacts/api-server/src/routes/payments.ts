@@ -503,6 +503,13 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
       encrypted_payment_token = NULL,
       metadata = CASE WHEN ${normalizedStatus} = 'pending' AND ${pix !== null} THEN COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ pix })}::jsonb ELSE COALESCE(metadata, '{}'::jsonb) - 'pix' END,
       status = ${normalizedStatus}, updated_at = NOW() WHERE id = ${locked.id}`);
+    if (normalizedStatus === "rejected") {
+      const failure = { code: "provider_rejected", providerCode: String(payment.status_detail ?? "") };
+      console.error(`[pagamento ${module} #${referenceId}] ${locked.method} recusado:`, JSON.stringify(failure));
+      await db.execute(sql`UPDATE payment_transactions SET
+        metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ paymentFailure: failure })}::jsonb
+        WHERE id = ${locked.id}`);
+    }
     const result = { ...locked, provider_payment_id: String(payment.id), status: normalizedStatus, pix: normalizedStatus === "pending" ? pix : null };
     return result;
   } catch (error) {
