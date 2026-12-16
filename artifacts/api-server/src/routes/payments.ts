@@ -65,6 +65,18 @@ export function mercadoPagoFailure(error: unknown) {
 }
 const DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
 
+/** Customer profile sent to Mercado Pago's anti-fraud analysis (additional_info.payer). */
+function antifraudPayer(metadata: Record<string, unknown>) {
+  const text = (key: string) => typeof metadata[key] === "string" ? metadata[key] as string : undefined;
+  const phone = text("payerPhone");
+  return {
+    first_name: text("payerFirstName"),
+    last_name: text("payerLastName"),
+    ...(phone ? { phone: { area_code: phone.slice(0, 2), number: phone.slice(2) } } : {}),
+    registration_date: text("payerSince"),
+  };
+}
+
 /** Item details sent to Mercado Pago's anti-fraud analysis. */
 function serviceItem(module: string, referenceId: string, amountCents: number) {
   const isRide = module === "motorista";
@@ -448,6 +460,7 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
       // customer/card identifiers to an OAuth seller account.
       payload.token = decryptToken(locked.encrypted_payment_token);
       payload.installments = 1;
+      payload.additional_info = { ...(payload.additional_info as object), payer: antifraudPayer(metadata) };
       payload.payer = gotaxiCharge && typeof metadata.mercadoPagoCustomerId === "string"
         ? { type: "customer", id: metadata.mercadoPagoCustomerId, email: String(metadata.payerEmail || "customer@gotaxi.app") }
         : { email: String(metadata.payerEmail || "customer@gotaxi.app") };
@@ -957,6 +970,7 @@ router.post("/checkout", requireCustomer, async (req, res) => {
   const customerId = (req as any).customerId;
   let savedCard: any = null;
   let payerEmail = "";
+  let payerInfo: Record<string, string> = {};
   if (mercadoPagoMethod === "card") {
     if (typeof paymentToken !== "string" || paymentToken.length < 8 || paymentToken.length > 512) {
       res.status(400).json({ error: "invalid_payment_token" }); return;
@@ -965,6 +979,16 @@ router.post("/checkout", requireCustomer, async (req, res) => {
     savedCard = cardRows.rows[0] as any;
     if (!savedCard?.mercado_pago_customer_id || !savedCard?.mercado_pago_card_id) { res.status(409).json({ error: "saved_card_required" }); return; }
     payerEmail = `cliente-${customerId}@clientes.gotaxi.app`;
+    const payerRows = await db.execute(sql`SELECT nome, telefone, criado_em FROM usuarios WHERE id = ${customerId} LIMIT 1`);
+    const payerRow = payerRows.rows[0] as any;
+    const [firstName, ...lastNames] = String(payerRow?.nome ?? "").trim().split(/\s+/);
+    const phone = String(payerRow?.telefone ?? "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+    payerInfo = {
+      ...(firstName ? { payerFirstName: firstName.slice(0, 100) } : {}),
+      ...(lastNames.length ? { payerLastName: lastNames.join(" ").slice(0, 100) } : {}),
+      ...(/^\d{10,11}$/.test(phone) ? { payerPhone: phone } : {}),
+      ...(payerRow?.criado_em ? { payerSince: new Date(payerRow.criado_em).toISOString() } : {}),
+    };
   } else if (paymentToken !== undefined) {
     res.status(400).json({ error: "payment_token_only_supported_for_card" }); return;
   }
@@ -994,6 +1018,7 @@ router.post("/checkout", requireCustomer, async (req, res) => {
       paymentMethod: String(savedCard.payment_method),
       paymentType: String(savedCard.payment_type),
       paymentAttempt: attempt,
+      ...payerInfo,
       ...(deviceId ? { deviceId } : {}),
     } : {};
     const marketplaceMetadata = stagedPercent === null ? {} : {
