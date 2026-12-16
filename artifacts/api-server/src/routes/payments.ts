@@ -127,11 +127,11 @@ async function reconcilePendingWalletTopups(customerId: number) {
       // credit fails, the rollback leaves the top-up pending for the next check.
       await db.transaction(async tx => {
         const locked = await tx.execute(sql`SELECT id FROM payment_transactions
-          WHERE id = ${row.id} AND status IN ('pending', 'processing') FOR NO KEY UPDATE`);
+          WHERE id = ${row.id} AND status IN ('pending', 'processing') FOR UPDATE`);
         if (!locked.rows.length) return;
         if (status === "approved") {
           await creditWallet({ customerId, amountCents, transactionId: Number(row.id),
-            idempotencyKey: `mp-topup:${row.id}`, description: "Recarga Pix Mercado Pago" });
+            idempotencyKey: `mp-topup:${row.id}`, description: "Recarga Pix Mercado Pago", tx });
         }
         await tx.execute(sql`UPDATE payment_transactions SET status = ${status}, updated_at = NOW() WHERE id = ${row.id}`);
       });
