@@ -520,6 +520,11 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
     }
     if (locked.method === "card" && error instanceof MercadoPagoApiError && [400, 404, 422].includes(error.status)) {
       const failure = { ...details, code: "card_token_invalid", providerCode: details.code };
+      if (gotaxiCharge && error.status === 404 && typeof metadata.mercadoPagoCardId === "string") {
+        // Saved under previous Mercado Pago credentials: force the customer to register the card again.
+        await db.execute(sql`DELETE FROM customer_mercado_pago_cards
+          WHERE customer_id = ${locked.customer_id} AND mercado_pago_card_id = ${metadata.mercadoPagoCardId}`);
+      }
       await db.execute(sql`UPDATE payment_transactions SET status = 'rejected', encrypted_payment_token = NULL,
         metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ paymentFailure: failure })}::jsonb,
         updated_at = NOW() WHERE id = ${locked.id} AND status = 'processing'`);
@@ -767,7 +772,9 @@ router.delete("/cards/:cardId", requireCustomer, async (req, res) => {
   const config = await globalMercadoPagoConfig();
   if (!globalIntegrationConfigured(config)) { missingCredentials(res); return; }
   try {
-    await mp(`/v1/customers/${encodeURIComponent(String(card.mercado_pago_customer_id))}/cards/${encodeURIComponent(cardId)}`, await globalAccessToken(), { method: "DELETE" });
+    // 404: card/customer belongs to previous Mercado Pago credentials; drop the local copy.
+    await mp(`/v1/customers/${encodeURIComponent(String(card.mercado_pago_customer_id))}/cards/${encodeURIComponent(cardId)}`, await globalAccessToken(), { method: "DELETE" })
+      .catch(error => { if (!(error instanceof MercadoPagoApiError && error.status === 404)) throw error; });
     await db.execute(sql`DELETE FROM customer_mercado_pago_cards WHERE customer_id = ${customerId} AND mercado_pago_card_id = ${cardId}`);
     res.status(204).send();
   } catch (error) {
