@@ -234,6 +234,12 @@ export async function deleteSavedCard(token: string, cardId: string): Promise<vo
   if (!res.ok) throw await paymentApiError(res, "Não foi possível remover o cartão.");
 }
 
+// Mercado Pago anti-fraud device fingerprint captured by the card tokenizer.
+let mercadoPagoDeviceId = "";
+export function setMercadoPagoDeviceId(deviceId: string) {
+  mercadoPagoDeviceId = /^[A-Za-z0-9_-]{8,128}$/.test(deviceId) ? deviceId : "";
+}
+
 export async function checkoutPayment(token: string, data: CheckoutRequest): Promise<CheckoutResponse> {
   if (data.paymentSource === "direto") {
     throw new Error("Pagamento direto não utiliza o checkout Mercado Pago");
@@ -254,6 +260,7 @@ export async function checkoutPayment(token: string, data: CheckoutRequest): Pro
       paymentSource: isWallet ? "wallet" : "mercado_pago",
       mercadoPagoMethod: method,
       ...(data.paymentToken ? { paymentToken: data.paymentToken } : {}),
+      ...(data.paymentToken && mercadoPagoDeviceId ? { deviceId: mercadoPagoDeviceId } : {}),
     })
   });
   if (!res.ok) {

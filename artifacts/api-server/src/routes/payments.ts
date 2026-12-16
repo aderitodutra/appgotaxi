@@ -63,6 +63,21 @@ export function mercadoPagoFailure(error: unknown) {
   const code = error instanceof Error && /^[a-z0-9_]{3,80}$/.test(error.message) ? error.message : "server_error";
   return { provider: "gotaxi", httpStatus: null, code, message: null, causes: [] };
 }
+const DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
+
+/** Item details sent to Mercado Pago's anti-fraud analysis. */
+function serviceItem(module: string, referenceId: string, amountCents: number) {
+  const isRide = module === "motorista";
+  return {
+    id: `${isRide ? "corrida" : "entrega"}-${referenceId}`,
+    title: isRide ? "Corrida GoTaxi" : "Entrega GoTaxi",
+    description: isRide ? `Corrida #${referenceId} no app GoTaxi` : `Entrega #${referenceId} no app GoTaxi`,
+    category_id: "services",
+    quantity: 1,
+    unit_price: amountCents / 100,
+  };
+}
+
 async function mp(path: string, token: string, options: RequestInit = {}) {
   const response = await fetch(`https://api.mercadopago.com${path}`, { ...options, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(options.headers || {}) } });
   const body: any = await response.json().catch(() => ({}));
@@ -421,6 +436,7 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
     external_reference: locked.external_reference,
     notification_url: `${publicApiBaseUrl()}/api/payments/webhook/mercado-pago`,
     metadata: { transaction_id: locked.id, motorista_id: sellerId },
+    additional_info: { items: [serviceItem(module, referenceId, Number(locked.gross_amount_cents))] },
   };
   if (!gotaxiCharge) payload.application_fee = platformFeeCents / 100;
   try {
@@ -474,7 +490,12 @@ export async function finalizeServicePayment(module: "motorista" | "entrega", re
     } else {
       throw new Error("payment_token_required");
     }
-    const payment = await mp("/v1/payments", token, { method: "POST", headers: { "X-Idempotency-Key": locked.idempotency_key }, body: JSON.stringify(payload) });
+    const deviceId = typeof metadata.deviceId === "string" && DEVICE_ID_RE.test(metadata.deviceId) ? metadata.deviceId : "";
+    const payment = await mp("/v1/payments", token, {
+      method: "POST",
+      headers: { "X-Idempotency-Key": locked.idempotency_key, ...(deviceId ? { "X-meli-session-id": deviceId } : {}) },
+      body: JSON.stringify(payload)
+    });
     const status = String(payment.status);
     const normalizedStatus = status === "approved" ? "approved" : status === "rejected" ? "rejected" : "pending";
     const pix = sanitizedPixData(payment.point_of_interaction?.transaction_data);
@@ -848,6 +869,7 @@ router.post("/wallet/topup", (req, res, next) => {
       body: JSON.stringify({
         transaction_amount: amountCents / 100, description: "Recarga de carteira",
         payment_method_id: "pix", payer: { email }, external_reference: externalReference,
+        additional_info: { items: [{ id: "wallet-topup", title: "Recarga de carteira GoTaxi", description: "Crédito na carteira do app GoTaxi", category_id: "services", quantity: 1, unit_price: amountCents / 100 }] },
         notification_url: `${publicApiBaseUrl()}/api/payments/webhook/mercado-pago`,
       }),
     });
@@ -898,6 +920,7 @@ ${paid ? "<p><strong>Pagamento confirmado.</strong> Você já pode voltar ao app
 });
 router.post("/checkout", requireCustomer, async (req, res) => {
   const { module, referenceId, mercadoPagoMethod, paymentToken } = req.body || {};
+  const deviceId = typeof req.body?.deviceId === "string" && DEVICE_ID_RE.test(req.body.deviceId) ? req.body.deviceId : undefined;
   const requestedPaymentSource = req.body?.paymentSource;
   const paymentSource = requestedPaymentSource === "carteira" ? "wallet" : requestedPaymentSource;
   if (typeof module !== "string" || typeof referenceId !== "string" || !["mercado_pago", "wallet"].includes(paymentSource) || !METHODS.includes(mercadoPagoMethod)) { res.status(400).json({ error: "invalid_checkout_request" }); return; }
@@ -945,6 +968,7 @@ router.post("/checkout", requireCustomer, async (req, res) => {
       paymentMethod: String(savedCard.payment_method),
       paymentType: String(savedCard.payment_type),
       paymentAttempt: attempt,
+      ...(deviceId ? { deviceId } : {}),
     } : {};
     const marketplaceMetadata = stagedPercent === null ? {} : {
       motoristaId: stagedSellerId,
@@ -1548,6 +1572,7 @@ router.post("/pdv/pedidos/:pedidoId/charge", requirePartner, async (req, res) =>
           payment_method_id: "pix",
           payer: { email: `pdv-${empresaId}-${pedidoId}@clientes.gotaxi.app` },
           application_fee: feeCents / 100,
+          additional_info: { items: [{ id: `pdv-${pedidoId}`, title: description, description: `Pedido #${pedidoId} no app GoTaxi`, category_id: "services", quantity: 1, unit_price: amountCents / 100 }] },
           metadata: { transaction_id: row.id, empresa_id: empresaId, pedido_id: pedidoId },
         }),
       });
@@ -1563,7 +1588,7 @@ router.post("/pdv/pedidos/:pedidoId/charge", requirePartner, async (req, res) =>
       method: "POST",
       headers: { "X-Idempotency-Key": String(row.idempotency_key) },
       body: JSON.stringify({
-        items: [{ id: String(pedidoId), title: description, quantity: 1, unit_price: amountCents / 100, currency_id: "BRL" }],
+        items: [{ id: String(pedidoId), title: description, description: `Pedido #${pedidoId} no app GoTaxi`, category_id: "services", quantity: 1, unit_price: amountCents / 100, currency_id: "BRL" }],
         external_reference: row.external_reference,
         notification_url: notificationUrl,
         marketplace_fee: feeCents / 100,
