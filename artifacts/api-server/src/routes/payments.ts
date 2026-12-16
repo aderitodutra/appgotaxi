@@ -713,8 +713,9 @@ router.post("/cards", requireCustomer, async (req, res) => {
   let tokenInfo = "";
   try {
     const token = await globalAccessToken();
-    const parts = token.split("-");
-    tokenInfo = `token ${parts[0] ?? "?"} app=${parts[1] ?? "?"} conta=${parts[parts.length - 1] ?? "?"} origem=${config.encryptedAccessToken ? "super_admin" : "easypanel"} public_key=${config.publicKey.slice(0, 16)}`;
+    // Only the public app and account ids embedded in Mercado Pago's token format are logged.
+    const ids = /^(APP_USR|TEST)-(\d+)-\d+-[0-9a-f]+-(\d+)$/.exec(token);
+    tokenInfo = `token ${ids ? `${ids[1]} app=${ids[2]} conta=${ids[3]}` : "formato_desconhecido"} origem=${config.encryptedAccessToken ? "super_admin" : "easypanel"} public_key=${config.publicKey.slice(0, 16)}`;
     step = "buscar_cliente";
     const credentialTag = createHash("sha256").update(token).digest("hex").slice(0, 10);
     const mercadoPagoEmail = `cliente-${customerId}-${credentialTag}@clientes.gotaxi.app`;
