@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { ensurePushTables } from "../lib/ensurePushTables";
+import { verifyCustomerToken } from "../lib/customerToken";
 
 const router: IRouter = Router();
 
@@ -26,22 +27,22 @@ function requireCliente(req: any, res: any): number | null {
 router.post("/push-token", async (req, res) => {
   try {
     await ensurePushTables();
-    const { token: authToken, pushToken, modulo } = req.body;
-    if (!pushToken) return res.status(400).json({ error: "bad_request", message: "pushToken obrigatório" });
+    const { token: authToken, pushToken } = req.body;
+    const modulo = typeof req.body.modulo === "string" && req.body.modulo ? req.body.modulo : null;
+    if (typeof pushToken !== "string" || !pushToken) return res.status(400).json({ error: "bad_request", message: "pushToken obrigatório" });
 
     let usuarioId: number | null = null;
-    if (authToken) usuarioId = decodeClienteToken(authToken);
+    if (typeof authToken === "string" && authToken) usuarioId = verifyCustomerToken(authToken);
 
     await db.execute(sql`
       INSERT INTO push_tokens (usuario_id, token, plataforma, modulos, ativo, atualizado_em)
-      VALUES (${usuarioId}, ${pushToken}, 'expo', ${modulo ? sql`ARRAY[${modulo}]::text[]` : sql`'{}'::text[]`}, true, NOW())
+      VALUES (${usuarioId}, ${pushToken}, 'expo', ${modulo ? sql`ARRAY[${modulo}::text]` : sql`'{}'::text[]`}, true, NOW())
       ON CONFLICT (token) DO UPDATE SET
         usuario_id = COALESCE(EXCLUDED.usuario_id, push_tokens.usuario_id),
-        modulos = CASE
-          WHEN ${modulo} IS NOT NULL AND NOT (push_tokens.modulos @> ARRAY[${modulo}]::text[])
-          THEN array_append(push_tokens.modulos, ${modulo})
-          ELSE push_tokens.modulos
-        END,
+        modulos = ${modulo ? sql`CASE
+          WHEN COALESCE(push_tokens.modulos, '{}'::text[]) @> ARRAY[${modulo}::text] THEN push_tokens.modulos
+          ELSE array_append(COALESCE(push_tokens.modulos, '{}'::text[]), ${modulo}::text)
+        END` : sql`push_tokens.modulos`},
         ativo = true,
         atualizado_em = NOW()
     `);
