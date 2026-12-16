@@ -122,13 +122,12 @@ async function reconcilePendingWalletTopups(customerId: number) {
       if (String(payment.external_reference || "") !== row.external_reference || String(payment.currency_id) !== "BRL" ||
         amountCents !== Number(row.gross_amount_cents)) continue;
       const status = String(payment.status);
-      if (status === "approved") {
+      if (!["approved", "rejected", "cancelled", "refunded"].includes(status)) continue;
+      const claimed = await db.execute(sql`UPDATE payment_transactions SET status = ${status}, updated_at = NOW()
+        WHERE id = ${row.id} AND status IN ('pending', 'processing') RETURNING id`);
+      if (status === "approved" && claimed.rows.length) {
         await creditWallet({ customerId, amountCents, transactionId: Number(row.id),
           idempotencyKey: `mp-topup:${row.id}`, description: "Recarga Pix Mercado Pago" });
-      }
-      if (["approved", "rejected", "cancelled", "refunded"].includes(status)) {
-        await db.execute(sql`UPDATE payment_transactions SET status = ${status}, updated_at = NOW()
-          WHERE id = ${row.id} AND status IN ('pending', 'processing')`);
       }
     } catch (error) {
       console.error("[wallet_topup] reconcile failed", { transactionId: row.id, failure: mercadoPagoFailure(error) });
