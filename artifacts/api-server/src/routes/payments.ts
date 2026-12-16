@@ -698,7 +698,7 @@ router.post("/cards", requireCustomer, async (req, res) => {
   const customerId = (req as any).customerId as number;
   const users = await db.execute(sql`SELECT nome FROM usuarios WHERE id = ${customerId} AND papel = 'cliente' AND ativo = true LIMIT 1`);
   const user = users.rows[0] as any;
-  if (!user) { res.status(404).json({ error: "customer_not_found" }); return; }
+  if (!user) { console.error(`[cartao] cadastro falhou: usuario ${customerId} nao e cliente ativo`); res.status(404).json({ error: "customer_not_found" }); return; }
   const existingRows = await db.execute(sql`SELECT * FROM customer_mercado_pago_cards WHERE customer_id = ${customerId} LIMIT 1`);
   const existing = existingRows.rows[0] as any;
   if (existing?.mercado_pago_card_id) {
@@ -709,10 +709,10 @@ router.post("/cards", requireCustomer, async (req, res) => {
       LIMIT 1`);
     if (active.rows[0]) { res.status(409).json({ error: "saved_card_in_use" }); return; }
   }
-  const token = await globalAccessToken();
-  const credentialTag = createHash("sha256").update(token).digest("hex").slice(0, 10);
-  const mercadoPagoEmail = `cliente-${customerId}-${credentialTag}@clientes.gotaxi.app`;
   try {
+    const token = await globalAccessToken();
+    const credentialTag = createHash("sha256").update(token).digest("hex").slice(0, 10);
+    const mercadoPagoEmail = `cliente-${customerId}-${credentialTag}@clientes.gotaxi.app`;
     const search = await mp(`/v1/customers/search?email=${encodeURIComponent(mercadoPagoEmail)}`, token);
     const providerCustomer = search?.results?.[0] ?? await mp("/v1/customers", token, {
       method: "POST",
@@ -751,7 +751,8 @@ router.post("/cards", requireCustomer, async (req, res) => {
       brand: card.brand, expiration_month: card.expirationMonth, expiration_year: card.expirationYear,
     }));
   } catch (error) {
-    console.error("[cartao] cadastro falhou:", JSON.stringify(mercadoPagoFailure(error)));
+    console.error("[cartao] cadastro falhou:", JSON.stringify(mercadoPagoFailure(error)),
+      error instanceof MercadoPagoApiError ? "" : error instanceof Error ? error.message : String(error));
     res.status(502).json({ error: "mercado_pago_card_unavailable" });
   }
 });
