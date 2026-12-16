@@ -106,6 +106,35 @@ async function globalAccessToken() {
   if (config.encryptedAccessToken) return decryptToken(config.encryptedAccessToken);
   return config.environmentAccessToken;
 }
+/** Webhook fallback: confirms pending Pix top-ups directly with Mercado Pago. */
+async function reconcilePendingWalletTopups(customerId: number) {
+  const rows = await db.execute(sql`SELECT id, gross_amount_cents, external_reference, provider_payment_id FROM payment_transactions
+    WHERE customer_id = ${customerId} AND module = 'wallet_topup' AND status IN ('pending', 'processing')
+      AND provider_payment_id IS NOT NULL AND created_at > NOW() - INTERVAL '2 days'
+    ORDER BY id DESC LIMIT 3`);
+  if (!rows.rows.length) return;
+  const token = await globalAccessToken();
+  if (!token) return;
+  for (const row of rows.rows as any[]) {
+    try {
+      const payment = await mp(`/v1/payments/${encodeURIComponent(String(row.provider_payment_id))}`, token);
+      const amountCents = Math.round(Number(payment.transaction_amount) * 100);
+      if (String(payment.external_reference || "") !== row.external_reference || String(payment.currency_id) !== "BRL" ||
+        amountCents !== Number(row.gross_amount_cents)) continue;
+      const status = String(payment.status);
+      if (status === "approved") {
+        await creditWallet({ customerId, amountCents, transactionId: Number(row.id),
+          idempotencyKey: `mp-topup:${row.id}`, description: "Recarga Pix Mercado Pago" });
+      }
+      if (["approved", "rejected", "cancelled", "refunded"].includes(status)) {
+        await db.execute(sql`UPDATE payment_transactions SET status = ${status}, updated_at = NOW()
+          WHERE id = ${row.id} AND status IN ('pending', 'processing')`);
+      }
+    } catch (error) {
+      console.error("[wallet_topup] reconcile failed", { transactionId: row.id, failure: mercadoPagoFailure(error) });
+    }
+  }
+}
 async function invalidateSellerConnection(motoristaId: number, code: string) {
   await db.transaction(async tx => {
     await tx.execute(sql`UPDATE motorista_mercado_pago_connections SET status = 'invalid', invalidated_at = NOW(),
@@ -724,6 +753,7 @@ async function affiliateBalanceCents(customerId: number): Promise<number | null>
 }
 router.get("/wallet", requireCustomer, async (req, res) => {
   const customerId = (req as any).customerId;
+  await reconcilePendingWalletTopups(customerId);
   const r = await db.execute(sql`SELECT balance_cents FROM customer_wallet_accounts WHERE customer_id = ${customerId} LIMIT 1`);
   res.json({ balanceCents: Number((r.rows[0] as any)?.balance_cents ?? 0), affiliateBalanceCents: await affiliateBalanceCents(customerId), ...BETA });
 });
@@ -1174,6 +1204,7 @@ router.post("/webhook/mercado-pago", async (req, res) => {
 });
 router.get("/transactions/:id", requireCustomer, async (req, res) => {
   const id = Number(req.params.id); if (!Number.isInteger(id)) { res.status(400).json({ error: "invalid_transaction_id" }); return; }
+  await reconcilePendingWalletTopups((req as any).customerId);
   const rows = await db.execute(sql`SELECT id, module, reference_id, payment_source, method, status, gross_amount_cents, platform_fee_cents, init_point, sandbox_init_point, created_at, updated_at FROM payment_transactions WHERE id = ${id} AND customer_id = ${(req as any).customerId} LIMIT 1`);
   if (!rows.rows[0]) { res.status(404).json({ error: "not_found" }); return; } res.json({ transaction: rows.rows[0], ...BETA });
 });
