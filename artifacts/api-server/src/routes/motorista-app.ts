@@ -18,7 +18,7 @@ import { normalizarTelefone, telefoneNormalizadoSql } from "../lib/telefone";
 import { gerarComissaoCliente, resolveAfiliadoByCode } from "../lib/comissaoAfiliado";
 import { ensureViagemSchema, fotoMotoristaObrigatoria, liberarTaxasReservadas, normalizarGenero, quitarTaxas, taxasCobradasNaSemana } from "../lib/viagemMulher";
 import { requireAdmin } from "../lib/adminAuth";
-import { divisaoCarteira, liquidoServico, pctApp } from "../lib/divisaoCarteira";
+import { divisaoCarteira, divisaoServico, liquidoServico, pctApp } from "../lib/divisaoCarteira";
 
 const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -246,17 +246,27 @@ function mercadoPagoConnectedHtml() {
 }
 
 async function snapshotServiceCommission(tx: any, module: "motorista" | "entrega", referenceId: number, motoristaId: number) {
-  const intent = await tx.execute(sql`SELECT id, payment_source, gross_amount_cents FROM payment_transactions
+  const intent = await tx.execute(sql`SELECT id, payment_source, method, gross_amount_cents FROM payment_transactions
     WHERE module = ${module} AND reference_id = ${String(referenceId)} FOR UPDATE`);
   const payment = intent.rows[0] as any;
   if (!payment || !["mercado_pago", "wallet"].includes(String(payment.payment_source))) return;
   const driver = await tx.execute(sql`SELECT percentual_repasse FROM motoristas_app WHERE id = ${motoristaId} FOR UPDATE`);
   const row = driver.rows[0] as any;
   if (!row) throw new Error("service_driver_not_found");
-  const percentage = Math.min(100, Math.max(0, Number(row.percentual_repasse ?? 0)));
+  const percentage = pctApp(row.percentual_repasse);
   const split = payment.payment_source === "wallet" ? divisaoCarteira(Number(payment.gross_amount_cents), row.percentual_repasse) : null;
   const feeCents = split ? split.feeCents : Math.min(Number(payment.gross_amount_cents), Math.round(Number(payment.gross_amount_cents) * percentage / 100));
   let commissionMetadata: Record<string, unknown>;
+  if (payment.payment_source === "mercado_pago" && payment.method === "card") {
+    // Cartão salvo é cobrado na conta Mercado Pago da GoTaxi (sem split); o motorista recebe 92% no saldo.
+    const card = divisaoServico(Number(payment.gross_amount_cents), "mercado_pago", row.percentual_repasse, "card");
+    await tx.execute(sql`UPDATE payment_transactions SET platform_fee_cents = ${card.appCents},
+      metadata = (COALESCE(metadata, '{}'::jsonb) - 'sellerMercadoPagoUserId' - 'marketplaceFeeCents' - 'marketplaceCommissionPercent')
+        || ${JSON.stringify({ motoristaId, chargeAccount: "gotaxi", internalCommissionPercent: pctApp(row.percentual_repasse),
+          appFeeCents: card.appCents, mercadoPagoFeeCents: card.mercadoPagoCents, profissionalCents: card.profissionalCents })}::jsonb,
+      updated_at = NOW() WHERE id = ${payment.id}`);
+    return;
+  }
   if (payment.payment_source === "mercado_pago") {
     const seller = await tx.execute(sql`SELECT mercado_pago_user_id FROM motorista_mercado_pago_connections
       WHERE motorista_id = ${motoristaId} AND status = 'active' FOR UPDATE`);

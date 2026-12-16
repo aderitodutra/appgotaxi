@@ -1,6 +1,7 @@
 // Divisão de serviços pagos pelo app:
 // - Carteira: o dinheiro está na conta Mercado Pago da GoTaxi → 3% app + 1% Mercado Pago, 96% motorista.
-// - Mercado Pago pelo app (split direto na conta do motorista): cartão 3% app + 5% MP → 92%; Pix 3% app + 1% MP → 96%.
+// - Pix pelo app (split direto na conta do motorista): 3% app + 1% MP → 96%.
+// - Cartão salvo: cobrado na conta Mercado Pago da GoTaxi → 3% app + 5% MP, 92% no saldo do motorista.
 // Os dois já descontam a taxa do app na hora, então não entram no repasse semanal.
 export const TAXA_MERCADO_PAGO_CARTEIRA_PCT = 1;
 export const TAXA_MERCADO_PAGO_CARTAO_PCT = 5;
