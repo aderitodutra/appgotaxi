@@ -69,6 +69,12 @@ export async function fotoMotoristaObrigatoria() {
   return ["1", "true", "sim"].includes(String(r?.valor ?? "").toLowerCase());
 }
 
+/** Carteira como forma de pagamento de corridas/entregas. Ligada se a chave não existir. */
+export async function carteiraServicosAtiva() {
+  const r = (await db.execute(sql`SELECT valor FROM configuracoes_sistema WHERE chave = 'carteira_servicos_ativa'`)).rows[0] as any;
+  return !["0", "false", "nao", "não"].includes(String(r?.valor ?? "1").toLowerCase());
+}
+
 /** Filtro SQL (alias `ma`) com as regras de gênero do dispatch. */
 export function filtroGeneroSql(passageiraMulher: boolean, somenteMulher: boolean) {
   const partes: string[] = [];

@@ -172,6 +172,53 @@ export default function EntregaAtivaScreen() {
     setActionLoading(false);
   };
 
+  const [aguardandoPagamento, setAguardandoPagamento] = useState(false);
+  const [pixApp, setPixApp] = useState<string | null>(null);
+
+  const finalizandoRef = useRef(false);
+  const finalizarEntrega = async (silencioso: boolean) => {
+    if (finalizandoRef.current) return;
+    finalizandoRef.current = true;
+    try {
+      const res = await fetch(`${API_BASE}/motorista-app/entrega/${entregaId}/finalizar`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${proUser!.token}`,
+          "Idempotency-Key": `motorista-entrega-finalizar-${entregaId}`,
+        },
+      });
+      if (res.ok) {
+        setAguardandoPagamento(false);
+        router.replace("/pro/(tabs)/inicio");
+        return;
+      }
+      const err = await res.json().catch(() => null);
+      if (err?.error === "payment_pending") {
+        setAguardandoPagamento(true);
+        if (err.pix?.qrCode) setPixApp(err.pix.qrCode);
+        return;
+      }
+      setAguardandoPagamento(false);
+      if (err?.error === "payment_rejected") {
+        Alert.alert("Pagamento recusado", "O pagamento do passageiro foi recusado.");
+      } else if (!silencioso) {
+        Alert.alert("Erro", `Não foi possível finalizar.${err?.error ? ` (${err.error})` : ""}`);
+      }
+    } catch {
+      if (!silencioso) Alert.alert("Erro", "Falha de conexão.");
+    } finally {
+      finalizandoRef.current = false;
+    }
+  };
+  const finalizarEntregaRef = useRef(finalizarEntrega);
+  finalizarEntregaRef.current = finalizarEntrega;
+
+  useEffect(() => {
+    if (!aguardandoPagamento) return;
+    const timer = setInterval(() => finalizarEntregaRef.current(true), 5000);
+    return () => clearInterval(timer);
+  }, [aguardandoPagamento]);
+
   const handleFinalizar = async () => {
     Alert.alert("Confirmar entrega", "Confirmar que a entrega foi concluída?", [
       { text: "Cancelar", style: "cancel" },
@@ -179,21 +226,7 @@ export default function EntregaAtivaScreen() {
         text: "Confirmar", style: "default",
         onPress: async () => {
           setActionLoading(true);
-          try {
-            const res = await fetch(`${API_BASE}/motorista-app/entrega/${entregaId}/finalizar`, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${proUser!.token}`,
-                "Idempotency-Key": `motorista-entrega-finalizar-${entregaId}`,
-              },
-            });
-            if (res.ok) {
-              router.replace("/pro/(tabs)/inicio");
-            } else {
-              const err = await res.json().catch(() => null);
-              Alert.alert("Erro", `Não foi possível finalizar.${err?.error ? ` (${err.error})` : ""}`);
-            }
-          } catch { Alert.alert("Erro", "Tente novamente."); }
+          await finalizarEntrega(false);
           setActionLoading(false);
         },
       },
@@ -296,6 +329,26 @@ export default function EntregaAtivaScreen() {
           <Text style={s.paymentStatusTitle}>{pagamentoPago ? "✓ " : pagamentoNoApp ? "⌛ " : "↗ "}{paymentLabel}</Text>
           <Text style={s.paymentStatusDescription}>{paymentDescription}</Text>
         </View>
+
+        {aguardandoPagamento && (
+          <View style={s.pixCard}>
+            <View style={s.pixCardBody}>
+              {pixApp && (
+                <View style={s.pixQrWrap}>
+                  <QRCode value={pixApp} size={110} backgroundColor="#fff" />
+                </View>
+              )}
+              <View style={s.pixCardInfo}>
+                <Text style={s.pixCardTitle}>⌛ Aguardando pagamento</Text>
+                <Text style={s.pixCardSub}>
+                  {pixApp
+                    ? "O passageiro pode pagar pelo app ou ler este QR Code. A entrega finaliza sozinha quando o Pix for pago."
+                    : "A entrega finaliza sozinha quando o pagamento for confirmado."}
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
 
         {/* Toggle PIX (only on destino) */}
         {fase === "destino" && isPixDireto && (

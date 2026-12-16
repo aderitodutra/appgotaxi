@@ -11,18 +11,21 @@ export async function creditWallet({
   idempotencyKey,
   description,
   transactionId,
+  tx: outerTx,
 }: {
   customerId: number;
   amountCents: number;
   idempotencyKey: string;
   description?: string;
   transactionId?: number;
+  /** Runs inside the caller's transaction instead of opening a new one. */
+  tx?: any;
 }): Promise<{ credited: boolean; balanceCents: number }> {
   if (!Number.isInteger(customerId) || customerId <= 0) throw new Error("Invalid wallet customer");
   if (!Number.isInteger(amountCents) || amountCents <= 0) throw new Error("Invalid wallet credit amount");
   if (!idempotencyKey || idempotencyKey.length > 190) throw new Error("Invalid wallet idempotency key");
 
-  return db.transaction(async (tx) => {
+  const run = async (tx: any) => {
     await tx.execute(sql`
       INSERT INTO customer_wallet_accounts (customer_id, balance_cents)
       VALUES (${customerId}, 0)
@@ -48,5 +51,6 @@ export async function creditWallet({
       VALUES (${row.id}, ${customerId}, ${transactionId ?? null}, 'credit', ${amountCents}, ${balanceCents}, ${idempotencyKey}, ${description ?? null})
     `);
     return { credited: true, balanceCents };
-  });
+  };
+  return outerTx ? run(outerTx) : db.transaction(run);
 }

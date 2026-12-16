@@ -8,6 +8,7 @@ type RepassePDV = {
   valor_repasse: string; status: string;
   pago_em?: string; criado_em: string;
   comprovante_path?: string; comprovante_enviado_em?: string; comprovante_observacao?: string;
+  modulos_ativos?: string[] | null;
 };
 
 type RepassePro = {
@@ -30,6 +31,30 @@ const TIPO_LABELS: Record<string, string> = {
   delivery:   "🍔 Delivery",
   entregador: "📦 Entregadores",
 };
+
+const MODULOS_REPASSE: { id: string; label: string; pro?: string; empresa?: string[] }[] = [
+  { id: "motorista", label: "🚗 Corridas", pro: "motorista" },
+  { id: "entrega", label: "📦 Entregas", pro: "entregador" },
+  { id: "delivery", label: "🛵 Boy Delivery", pro: "delivery" },
+  { id: "food", label: "🍔 Alimentação" },
+  { id: "ecommerce", label: "🛍️ E-commerce" },
+  { id: "servicos", label: "🔧 Serviços" },
+  { id: "tur", label: "🚌 Tur Viagens", empresa: ["passagens", "tur"] },
+  { id: "empresas", label: "🏪 Todas as empresas" },
+];
+
+function AbasModulos({ abas, atual, onChange }: { abas: { id: string; label: string }[]; atual: string; onChange: (id: string) => void }) {
+  return (
+    <div className="flex gap-1 bg-secondary/50 p-1 rounded-xl w-fit flex-wrap">
+      {abas.map(a => (
+        <button key={a.id} onClick={() => onChange(a.id)}
+          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${atual === a.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+          {a.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function fmtDate(d: string) { return new Date(d).toLocaleDateString("pt-BR"); }
 function fmtBRL(v: number | string) { return `R$ ${Number(v || 0).toFixed(2).replace(".", ",")}` }
@@ -63,8 +88,9 @@ function ComprovanteModal({ url, nome, onClose }: { url: string; nome: string; o
   );
 }
 
-function TabelaPDV({ token }: { token: string | null }) {
-  const [repasses, setRepasses] = useState<RepassePDV[]>([]);
+function TabelaPDV({ token, modulos }: { token: string | null; modulos?: string[] }) {
+  const [todosRepasses, setRepasses] = useState<RepassePDV[]>([]);
+  const repasses = modulos ? todosRepasses.filter(r => Array.isArray(r.modulos_ativos) && r.modulos_ativos.some(m => modulos.includes(m))) : todosRepasses;
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState("todos");
   const [atualizando, setAtualizando] = useState<number | null>(null);
@@ -222,7 +248,7 @@ function TabelaPDV({ token }: { token: string | null }) {
   );
 }
 
-function TabelaPro({ token }: { token: string | null }) {
+function TabelaPro({ token, tipo }: { token: string | null; tipo?: string }) {
   const [repasses, setRepasses] = useState<RepassePro[]>([]);
   const [loading, setLoading] = useState(true);
   const [tipoTab, setTipoTab] = useState("todos");
@@ -254,7 +280,8 @@ function TabelaPro({ token }: { token: string | null }) {
     setAtualizando(null);
   };
 
-  const byTipo = tipoTab === "todos" ? repasses : repasses.filter(r => r.tipo_profissional === tipoTab);
+  const tipoAtual = tipo ?? tipoTab;
+  const byTipo = tipoAtual === "todos" ? repasses : repasses.filter(r => r.tipo_profissional === tipoAtual);
   const filtered = byTipo.filter(r => filterStatus === "todos" || r.status === filterStatus);
 
   const totalPendente = byTipo.filter(r => r.status === "pendente").reduce((s, r) => s + Number(r.valor_repasse), 0);
@@ -266,14 +293,14 @@ function TabelaPro({ token }: { token: string | null }) {
   return (
     <div className="space-y-4">
       {/* Sub-tabs por módulo */}
-      <div className="flex gap-2 flex-wrap">
+      {!tipo && <div className="flex gap-2 flex-wrap">
         {TIPOS.map(t => (
           <button key={t} onClick={() => setTipoTab(t)}
             className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${tipoTab === t ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
             {t === "todos" ? `Todos (${repasses.length})` : `${TIPO_LABELS[t]} (${repasses.filter(r => r.tipo_profissional === t).length})`}
           </button>
         ))}
-      </div>
+      </div>}
 
       {/* Stats */}
       <div className="grid grid-cols-3 gap-4">
@@ -397,34 +424,217 @@ function TabelaPro({ token }: { token: string | null }) {
   );
 }
 
-export default function Repasses() {
-  const { token } = useAuth();
-  const [mainTab, setMainTab] = useState<"pdv" | "pro">("pdv");
+type RepasseManualItem = {
+  id: number; module: string; reference_id: string; payment_source: string; method: string;
+  gross_amount_cents: number; app_cents: number; mercado_pago_cents: number; profissional_cents: number; updated_at: string;
+};
+type RepasseManualPendente = {
+  id: number; nome: string; telefone: string; tipo_profissional: string; pix_tipo?: string; pix_chave?: string;
+  total_cents: number; itens: RepasseManualItem[];
+};
+type RepasseManualPago = {
+  id: number; profissional_id: number; profissional_nome: string; tipo_profissional?: string; valor_cents: number; quantidade: number;
+  observacao?: string; pago_em: string; itens: RepasseManualItem[];
+};
+
+const centavos = (c: number | string) => fmtBRL(Number(c || 0) / 100);
+const formaPagamento = (i: RepasseManualItem) => i.payment_source === "wallet" ? "Carteira" : "Cartão";
+
+function ItensManual({ itens }: { itens: RepasseManualItem[] }) {
+  return (
+    <table className="w-full text-xs">
+      <thead>
+        <tr className="text-muted-foreground">
+          <th className="px-3 py-2 text-left">Data</th>
+          <th className="px-3 py-2 text-left">Serviço</th>
+          <th className="px-3 py-2 text-left">Pagamento</th>
+          <th className="px-3 py-2 text-right">Valor</th>
+          <th className="px-3 py-2 text-right">GoTaxi</th>
+          <th className="px-3 py-2 text-right">Mercado Pago</th>
+          <th className="px-3 py-2 text-right">Repassar</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-border/40">
+        {itens.map(i => (
+          <tr key={i.id}>
+            <td className="px-3 py-2 text-foreground/70">{new Date(i.updated_at).toLocaleString("pt-BR")}</td>
+            <td className="px-3 py-2 text-foreground/70">{i.module === "entrega" ? "Entrega" : "Corrida"} #{i.reference_id}</td>
+            <td className="px-3 py-2 text-foreground/70">{formaPagamento(i)}</td>
+            <td className="px-3 py-2 text-right text-foreground/70">{centavos(i.gross_amount_cents)}</td>
+            <td className="px-3 py-2 text-right text-foreground/70">{centavos(i.app_cents)}</td>
+            <td className="px-3 py-2 text-right text-foreground/70">{centavos(i.mercado_pago_cents)}</td>
+            <td className="px-3 py-2 text-right font-semibold text-foreground">{centavos(i.profissional_cents)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function moduloItem(tipoProfissional: string | undefined, i: RepasseManualItem) {
+  if (i.module === "motorista") return "motorista";
+  return tipoProfissional === "delivery" ? "delivery" : "entrega";
+}
+
+function TabelaManual({ token, modulo }: { token: string | null; modulo: string }) {
+  const [todosPendentes, setPendentes] = useState<RepasseManualPendente[]>([]);
+  const [todosPagos, setPagos] = useState<RepasseManualPago[]>([]);
+  const pendentes = todosPendentes
+    .map(p => {
+      const itens = p.itens.filter(i => moduloItem(p.tipo_profissional, i) === modulo);
+      return { ...p, itens, total_cents: itens.reduce((s, i) => s + Number(i.profissional_cents), 0) };
+    })
+    .filter(p => p.itens.length);
+  const pagos = todosPagos.filter(r => r.itens.some(i => moduloItem(r.tipo_profissional, i) === modulo));
+  const [loading, setLoading] = useState(true);
+  const [aberto, setAberto] = useState<string | null>(null);
+  const [atualizando, setAtualizando] = useState<number | null>(null);
+
+  const fetch_ = async () => {
+    setLoading(true);
+    const r = await fetch(`${API}/repasses/manual`, { headers: authHeaders(token) });
+    const d = await r.json().catch(() => ({}));
+    setPendentes(Array.isArray(d.pendentes) ? d.pendentes : []);
+    setPagos(Array.isArray(d.pagos) ? d.pagos : []);
+    setLoading(false);
+  };
+  useEffect(() => { fetch_(); }, [token]);
+
+  const handlePagar = async (p: RepasseManualPendente) => {
+    const observacao = prompt(`Confirmar repasse de ${centavos(p.total_cents)} para ${p.nome}?\nPix: ${p.pix_chave || "não cadastrado"}\n\nObservação (opcional):`, "");
+    if (observacao === null) return;
+    setAtualizando(p.id);
+    const r = await fetch(`${API}/repasses/manual/${p.id}/pagar`, {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ transactionIds: p.itens.map(i => i.id), observacao }),
+    });
+    if (!r.ok) alert("Não foi possível marcar como pago. Atualize a página e tente de novo.");
+    await fetch_();
+    setAtualizando(null);
+  };
+
+  const totalPendente = pendentes.reduce((s, p) => s + p.total_cents, 0);
+  const totalPago = pagos.reduce((s, p) => s + Number(p.valor_cents), 0);
+
+  if (loading) return (
+    <div className="flex items-center justify-center h-48 text-muted-foreground gap-3">
+      <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      Carregando repasses...
+    </div>
+  );
 
   return (
-    <div className="space-y-6 max-w-6xl">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Repasses</h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            Gestão de taxas e pagamentos semanais. Taxa: 3% dos ganhos. Vencimento toda segunda-feira.
-          </p>
+    <div className="space-y-6">
+      <p className="text-sm text-muted-foreground">
+        Pagamentos com cartão salvo ou Carteira entram na conta Mercado Pago da GoTaxi.
+        O valor do profissional (92% no cartão, 96% na Carteira) precisa ser repassado manualmente.
+      </p>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="bg-card border border-yellow-500/20 rounded-xl p-4">
+          <p className="text-xl font-bold text-yellow-400">{centavos(totalPendente)}</p>
+          <p className="text-xs text-muted-foreground mt-1">a repassar para {pendentes.length} profissionais</p>
+        </div>
+        <div className="bg-card border border-green-500/20 rounded-xl p-4">
+          <p className="text-xl font-bold text-green-400">{centavos(totalPago)}</p>
+          <p className="text-xs text-muted-foreground mt-1">{pagos.length} repasses pagos</p>
         </div>
       </div>
 
-      {/* Abas principais */}
-      <div className="flex gap-1 bg-secondary/50 p-1 rounded-xl w-fit">
-        <button onClick={() => setMainTab("pdv")}
-          className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-all ${mainTab === "pdv" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-          🏪 Empresas (PDV)
-        </button>
-        <button onClick={() => setMainTab("pro")}
-          className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-all ${mainTab === "pro" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-          🚗 GoTaxi Pro
-        </button>
+      <div className="space-y-3">
+        <h2 className="font-bold text-foreground">A repassar</h2>
+        {pendentes.length === 0 && <p className="text-sm text-muted-foreground">Nenhum valor pendente.</p>}
+        {pendentes.map(p => (
+          <div key={p.id} className="bg-card border border-border rounded-xl overflow-hidden">
+            <div className="flex items-center justify-between gap-4 px-5 py-4">
+              <button onClick={() => setAberto(aberto === `p${p.id}` ? null : `p${p.id}`)} className="text-left flex-1">
+                <p className="text-sm font-semibold text-foreground">{p.nome}</p>
+                <p className="text-xs text-muted-foreground">
+                  {TIPO_LABELS[p.tipo_profissional] || p.tipo_profissional} · {p.telefone} · Pix ({p.pix_tipo || "—"}): {p.pix_chave || "não cadastrado"}
+                </p>
+                <p className="text-xs text-primary mt-1">{aberto === `p${p.id}` ? "Ocultar" : "Ver"} {p.itens.length} serviços</p>
+              </button>
+              <span className="text-lg font-bold text-foreground">{centavos(p.total_cents)}</span>
+              <button onClick={() => handlePagar(p)} disabled={atualizando === p.id}
+                className="px-3 py-1.5 rounded-lg bg-green-500/15 text-green-400 border border-green-500/20 text-xs font-semibold hover:bg-green-500/25 disabled:opacity-50">
+                {atualizando === p.id ? "..." : "Marcar como pago"}
+              </button>
+            </div>
+            {aberto === `p${p.id}` && <div className="border-t border-border"><ItensManual itens={p.itens} /></div>}
+          </div>
+        ))}
       </div>
 
-      {mainTab === "pdv" ? <TabelaPDV token={token} /> : <TabelaPro token={token} />}
+      <div className="space-y-3">
+        <h2 className="font-bold text-foreground">Pagos</h2>
+        {pagos.length === 0 && <p className="text-sm text-muted-foreground">Nenhum repasse pago ainda.</p>}
+        {pagos.map(r => (
+          <div key={r.id} className="bg-card border border-border rounded-xl overflow-hidden">
+            <button onClick={() => setAberto(aberto === `r${r.id}` ? null : `r${r.id}`)}
+              className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left">
+              <div>
+                <p className="text-sm font-semibold text-foreground">{r.profissional_nome || `Profissional #${r.profissional_id}`}</p>
+                <p className="text-xs text-muted-foreground">
+                  Pago em {new Date(r.pago_em).toLocaleString("pt-BR")} · {r.quantidade} serviços{r.observacao ? ` · ${r.observacao}` : ""}
+                </p>
+              </div>
+              <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-green-500/15 text-green-400 border border-green-500/20">
+                {centavos(r.valor_cents)}
+              </span>
+            </button>
+            {aberto === `r${r.id}` && <div className="border-t border-border"><ItensManual itens={r.itens} /></div>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function Repasses() {
+  const { token } = useAuth();
+  const [aba, setAba] = useState("motorista");
+  const modulo = MODULOS_REPASSE.find(m => m.id === aba)!;
+
+  return (
+    <div className="space-y-6 max-w-6xl">
+      <div>
+        <h1 className="text-2xl font-bold text-foreground">Repasses a receber</h1>
+        <p className="text-muted-foreground text-sm mt-1">
+          Taxa de 3% que empresas e profissionais devem à GoTaxi pelo que receberam direto. Vencimento toda segunda-feira.
+        </p>
+      </div>
+      <AbasModulos abas={MODULOS_REPASSE} atual={aba} onChange={setAba} />
+      {modulo.pro ? <TabelaPro token={token} tipo={modulo.pro} /> : (
+        <div className="space-y-3">
+          <p className="text-xs text-muted-foreground">
+            {modulo.id === "empresas" ? "Todas as empresas." : `Empresas com o módulo ${modulo.label} ativo.`} O valor semanal de cada empresa soma todos os módulos dela.
+          </p>
+          <TabelaPDV token={token} modulos={modulo.id === "empresas" ? undefined : modulo.empresa ?? [modulo.id]} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function RepassesPagar() {
+  const { token } = useAuth();
+  const [aba, setAba] = useState("motorista");
+  const modulo = MODULOS_REPASSE.find(m => m.id === aba)!;
+
+  return (
+    <div className="space-y-6 max-w-6xl">
+      <div>
+        <h1 className="text-2xl font-bold text-foreground">Repasses a pagar</h1>
+        <p className="text-muted-foreground text-sm mt-1">
+          Pagamentos com Cartão ou Carteira: a GoTaxi recebeu o valor e deve repassar a parte do profissional ou da empresa.
+        </p>
+      </div>
+      <AbasModulos abas={MODULOS_REPASSE.filter(m => m.id !== "empresas")} atual={aba} onChange={setAba} />
+      {modulo.pro ? <TabelaManual token={token} modulo={modulo.id} /> : (
+        <div className="bg-card border border-border rounded-xl p-6 text-sm text-muted-foreground">
+          {modulo.label}: este módulo ainda não recebe pagamento por Cartão ou Carteira na conta da GoTaxi, então não há valores a repassar.
+        </div>
+      )}
     </div>
   );
 }

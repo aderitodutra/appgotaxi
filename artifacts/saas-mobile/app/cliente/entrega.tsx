@@ -7,6 +7,7 @@ import {
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import * as Location from "expo-location";
 import * as Clipboard from "expo-clipboard";
+import QRCode from "react-native-qrcode-svg";
 import SegmentoBottomNav, { SEGMENTO_NAV_HEIGHT } from "@/components/SegmentoBottomNav";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -113,7 +114,7 @@ export default function ClienteEntrega() {
   const [savedCardTokenizerVisible, setSavedCardTokenizerVisible] = useState(false);
 
   useEffect(() => {
-    if (customer?.formaPagamento && customer.formaPagamento !== "pix_app") {
+    if (customer?.formaPagamento) {
       setFormaPagamento(customer.formaPagamento === "pix" ? "pix_direto" : customer.formaPagamento === "cartao" ? "card_app" : customer.formaPagamento);
     }
   }, [customer?.formaPagamento]);
@@ -129,7 +130,7 @@ export default function ClienteEntrega() {
         setPaymentOptions(options);
         setFormaPagamento(current => {
           const isDirect = current === "dinheiro" || current === "pix_direto" || current === "maquininha";
-          if ((isDirect && options.receber_direto) || (current === "card_app" && options.mercado_pago) || (current === "wallet" && options.carteira)) return current;
+          if ((isDirect && options.receber_direto) || ((current === "pix_app" || current === "card_app") && options.mercado_pago) || (current === "wallet" && options.carteira)) return current;
           if (options.carteira) return "wallet";
           if (options.receber_direto) return "dinheiro";
           if (options.mercado_pago) return "card_app";
@@ -672,6 +673,9 @@ export default function ClienteEntrega() {
                   <Text style={[styles.pixPaymentHint, { color: colors.textMuted, fontFamily: "Inter_400Regular" }]}>
                     Copie o código e pague no aplicativo do seu banco. Continuaremos acompanhando a confirmação automaticamente.
                   </Text>
+                  <View style={{ alignSelf: "center", backgroundColor: "#fff", padding: 10, borderRadius: 10, marginVertical: 8 }}>
+                    <QRCode value={pixCopiaECola} size={170} backgroundColor="#fff" />
+                  </View>
                   <Text style={[styles.pixPaymentCode, { color: colors.text, fontFamily: "Inter_400Regular" }]} numberOfLines={3}>
                     {pixCopiaECola}
                   </Text>
@@ -1050,6 +1054,7 @@ export default function ClienteEntrega() {
                     { id: "pix_direto", label: "Pix direto" },
                     { id: "maquininha", label: "Maquininha" },
                   ] : []),
+                  ...(paymentOptions.mercado_pago ? [{ id: "pix_app", label: "Pix pelo app" }] : []),
                   ...(paymentOptions.mercado_pago && savedCard ? [{ id: "card_app", label: `Cartão •••• ${savedCard.lastFour}` }] : []),
                   ...(paymentOptions.carteira ? [{ id: "wallet", label: "Carteira" }] : []),
                 ] as { id: PaymentChoice; label: string }[]).map(option => (

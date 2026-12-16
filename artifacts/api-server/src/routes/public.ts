@@ -8,6 +8,7 @@ import { broadcastToEmpresa, sendExpoPushToEmpresa } from "./pdv";
 import { dispatchEntregaToEntregadores } from "./motorista-app";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { roadRoute } from "../lib/roadDistance";
+import { carteiraServicosAtiva } from "../lib/viagemMulher";
 import { normalizarTelefone, telefoneNormalizadoSql } from "../lib/telefone";
 import {
   cotarCorreios, normalizarCep, normalizarTabela, ufDoCep, zonaEnvio,
@@ -823,6 +824,9 @@ router.post("/entrega/solicitar", async (req, res) => {
     const paymentSource = rawSource === "carteira" ? "wallet" : rawSource;
     if (!["direto", "mercado_pago", "wallet"].includes(paymentSource)) {
       return res.status(400).json({ error: "payment_source_invalido", message: "payment_source deve ser direto, mercado_pago ou wallet" });
+    }
+    if (paymentSource === "wallet" && !(await carteiraServicosAtiva())) {
+      return res.status(403).json({ error: "wallet_disabled", message: "Pagamento com Carteira está desativado. Escolha outra forma de pagamento." });
     }
     const customerId = customerIdFromRequest(req);
     if (paymentSource !== "direto" && !customerId) return res.status(401).json({ error: "signed_customer_token_required" });

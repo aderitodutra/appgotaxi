@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { roadRoute } from "../lib/roadDistance";
 import { ensureDestinoMotorista, destinoCompativelSql } from "../lib/motoristaDestino";
-import { configCancelamento, ensureViagemSchema, filtroGeneroSql, generoDoUsuario, reservarTaxas, taxasPendentesDoCliente } from "../lib/viagemMulher";
+import { carteiraServicosAtiva, configCancelamento, ensureViagemSchema, filtroGeneroSql, generoDoUsuario, reservarTaxas, taxasPendentesDoCliente } from "../lib/viagemMulher";
 
 const router: IRouter = Router();
 
@@ -164,6 +164,9 @@ router.post("/solicitar", async (req, res) => {
     const paymentSource = rawPaymentSource === "carteira" ? "wallet" : rawPaymentSource;
     if (!ALLOWED_PAYMENT_SOURCES.has(paymentSource)) {
       return res.status(400).json({ error: "payment_source_invalido", message: "payment_source deve ser direto, mercado_pago ou wallet" });
+    }
+    if (paymentSource === "wallet" && !(await carteiraServicosAtiva())) {
+      return res.status(403).json({ error: "wallet_disabled", message: "Pagamento com Carteira está desativado. Escolha outra forma de pagamento." });
     }
     const coords = [lat_origem, lng_origem, lat_destino, lng_destino].map(Number);
     const validCoords = coords.every(Number.isFinite)
