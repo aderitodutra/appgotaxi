@@ -751,7 +751,7 @@ router.post("/cards", requireCustomer, async (req, res) => {
       brand: card.brand, expiration_month: card.expirationMonth, expiration_year: card.expirationYear,
     }));
   } catch (error) {
-    (req as any).log?.error({ err: error instanceof Error ? error.message : "unknown" }, "Saved card creation failed");
+    console.error("[cartao] cadastro falhou:", JSON.stringify(mercadoPagoFailure(error)));
     res.status(502).json({ error: "mercado_pago_card_unavailable" });
   }
 });
