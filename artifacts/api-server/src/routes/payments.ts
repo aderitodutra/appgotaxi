@@ -709,17 +709,24 @@ router.post("/cards", requireCustomer, async (req, res) => {
       LIMIT 1`);
     if (active.rows[0]) { res.status(409).json({ error: "saved_card_in_use" }); return; }
   }
+  let step = "token";
+  let tokenInfo = "";
   try {
     const token = await globalAccessToken();
+    const parts = token.split("-");
+    tokenInfo = `token ${parts[0] ?? "?"} app=${parts[1] ?? "?"} conta=${parts[parts.length - 1] ?? "?"} origem=${config.encryptedAccessToken ? "super_admin" : "easypanel"} public_key=${config.publicKey.slice(0, 16)}`;
+    step = "buscar_cliente";
     const credentialTag = createHash("sha256").update(token).digest("hex").slice(0, 10);
     const mercadoPagoEmail = `cliente-${customerId}-${credentialTag}@clientes.gotaxi.app`;
     const search = await mp(`/v1/customers/search?email=${encodeURIComponent(mercadoPagoEmail)}`, token);
+    step = "criar_cliente";
     const providerCustomer = search?.results?.[0] ?? await mp("/v1/customers", token, {
       method: "POST",
       body: JSON.stringify({ email: mercadoPagoEmail, first_name: String(user.nome ?? "").trim().slice(0, 255) || undefined }),
     });
     const mercadoPagoCustomerId = String(providerCustomer?.id ?? "");
     if (!mercadoPagoCustomerId) throw new Error("invalid_mercado_pago_customer_response");
+    step = "salvar_cartao";
     const providerCard = await mp(`/v1/customers/${encodeURIComponent(mercadoPagoCustomerId)}/cards`, token, {
       method: "POST",
       body: JSON.stringify({ token: cardToken }),
@@ -751,7 +758,7 @@ router.post("/cards", requireCustomer, async (req, res) => {
       brand: card.brand, expiration_month: card.expirationMonth, expiration_year: card.expirationYear,
     }));
   } catch (error) {
-    console.error("[cartao] cadastro falhou:", JSON.stringify(mercadoPagoFailure(error)),
+    console.error(`[cartao] cadastro falhou (etapa ${step}; ${tokenInfo}):`, JSON.stringify(mercadoPagoFailure(error)),
       error instanceof MercadoPagoApiError ? "" : error instanceof Error ? error.message : String(error));
     res.status(502).json({ error: "mercado_pago_card_unavailable" });
   }
