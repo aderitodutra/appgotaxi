@@ -719,7 +719,9 @@ router.post("/cards", requireCustomer, async (req, res) => {
     step = "buscar_cliente";
     const credentialTag = createHash("sha256").update(token).digest("hex").slice(0, 10);
     const mercadoPagoEmail = `cliente-${customerId}-${credentialTag}@clientes.gotaxi.app`;
-    const search = await mp(`/v1/customers/search?email=${encodeURIComponent(mercadoPagoEmail)}`, token);
+    // Some Mercado Pago apps are denied customer search (403 by policy); creating the customer may still be allowed.
+    const search = await mp(`/v1/customers/search?email=${encodeURIComponent(mercadoPagoEmail)}`, token)
+      .catch(error => { if (error instanceof MercadoPagoApiError && error.status === 403) return null; throw error; });
     step = "criar_cliente";
     const providerCustomer = search?.results?.[0] ?? await mp("/v1/customers", token, {
       method: "POST",
