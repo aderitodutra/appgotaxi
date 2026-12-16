@@ -723,7 +723,8 @@ router.post("/cards", requireCustomer, async (req, res) => {
     const search = await mp(`/v1/customers/search?email=${encodeURIComponent(mercadoPagoEmail)}`, token)
       .catch(error => { if (error instanceof MercadoPagoApiError && error.status === 403) return null; throw error; });
     step = "criar_cliente";
-    const providerCustomer = search?.results?.[0] ?? await mp("/v1/customers", token, {
+    const knownCustomer = search === null && existing?.mercado_pago_customer_id ? { id: existing.mercado_pago_customer_id } : undefined;
+    const providerCustomer = search?.results?.[0] ?? knownCustomer ?? await mp("/v1/customers", token, {
       method: "POST",
       body: JSON.stringify({ email: mercadoPagoEmail, first_name: String(user.nome ?? "").trim().slice(0, 255) || undefined }),
     });
