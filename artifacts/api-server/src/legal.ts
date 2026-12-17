@@ -257,7 +257,7 @@ export const excluirConta = `<!DOCTYPE html>
     <h2>Como pedir a exclusão</h2>
     <ol>
       <li>Envie um e-mail para <strong>privacidade@gotaxibrasil.com.br</strong> com o assunto <strong>"Excluir minha conta"</strong>.</li>
-      <li>Use o mesmo e-mail cadastrado no aplicativo e informe seu nome e telefone.</li>
+      <li>Informe seu nome e o telefone cadastrado no aplicativo. Se a conta tiver e-mail, envie o pedido a partir dele.</li>
       <li>Podemos pedir uma confirmação para garantir que o pedido foi feito pelo dono da conta.</li>
       <li>A conta é excluída em até <strong>30 dias</strong> e você recebe uma confirmação por e-mail.</li>
     </ol>
