@@ -237,7 +237,7 @@ export async function deleteSavedCard(token: string, cardId: string): Promise<vo
 // Mercado Pago anti-fraud device fingerprint captured by the card tokenizer.
 let mercadoPagoDeviceId = "";
 export function setMercadoPagoDeviceId(deviceId: string) {
-  mercadoPagoDeviceId = /^[A-Za-z0-9_-]{8,128}$/.test(deviceId) ? deviceId : "";
+  mercadoPagoDeviceId = /^[A-Za-z0-9._:-]{8,256}$/.test(deviceId) ? deviceId : "";
 }
 
 export async function checkoutPayment(token: string, data: CheckoutRequest): Promise<CheckoutResponse> {
