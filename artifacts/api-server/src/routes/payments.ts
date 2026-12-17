@@ -63,7 +63,7 @@ export function mercadoPagoFailure(error: unknown) {
   const code = error instanceof Error && /^[a-z0-9_]{3,80}$/.test(error.message) ? error.message : "server_error";
   return { provider: "gotaxi", httpStatus: null, code, message: null, causes: [] };
 }
-const DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
+const DEVICE_ID_RE = /^[A-Za-z0-9._:-]{8,256}$/;
 
 /** Customer profile sent to Mercado Pago's anti-fraud analysis (additional_info.payer). */
 function antifraudPayer(metadata: Record<string, unknown>) {

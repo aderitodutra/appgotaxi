@@ -45,7 +45,10 @@ function tokenizerHtml(publicKey: string, sandbox: boolean, mode: "register" | "
   </form>
   <script>
     const send = (value) => window.ReactNativeWebView.postMessage(JSON.stringify(value));
-    const deviceId = () => String(window.MP_DEVICE_SESSION_ID || "");
+    const deviceId = async () => {
+      for (let i = 0; i < 30 && !window.MP_DEVICE_SESSION_ID; i++) await new Promise((r) => setTimeout(r, 100));
+      return String(window.MP_DEVICE_SESSION_ID || "");
+    };
     const errorBox = document.getElementById("error");
     const input = document.getElementById("security-code");
     const button = document.getElementById("submit");
@@ -72,7 +75,7 @@ function tokenizerHtml(publicKey: string, sandbox: boolean, mode: "register" | "
         const result = await mp.createCardToken({ cardId, securityCode });
         input.value = "";
         if (!result || !result.id) throw new Error("token_failed");
-        send({ type: "token", token: result.id, deviceId: deviceId() });
+        send({ type: "token", token: result.id, deviceId: await deviceId() });
       } catch {
         input.value = "";
         button.disabled = false;
@@ -129,7 +132,10 @@ function tokenizerHtml(publicKey: string, sandbox: boolean, mode: "register" | "
   </form>
   <script>
     const send = (value) => window.ReactNativeWebView.postMessage(JSON.stringify(value));
-    const deviceId = () => String(window.MP_DEVICE_SESSION_ID || "");
+    const deviceId = async () => {
+      for (let i = 0; i < 30 && !window.MP_DEVICE_SESSION_ID; i++) await new Promise((r) => setTimeout(r, 100));
+      return String(window.MP_DEVICE_SESSION_ID || "");
+    };
     const errorBox = document.getElementById("error");
     try {
       const mp = new MercadoPago(${safeKey}, { locale: "pt-BR" });
@@ -168,7 +174,7 @@ function tokenizerHtml(publicKey: string, sandbox: boolean, mode: "register" | "
               errorBox.textContent = "Confira os dados do cartão e tente novamente.";
               return;
             }
-            send({ type: "token", token: data.token, deviceId: deviceId() });
+            deviceId().then((id) => send({ type: "token", token: data.token, deviceId: id }));
           },
           onFetching: () => {
             const progress = document.createElement("progress");
