@@ -960,6 +960,7 @@ ${paid ? "<p><strong>Pagamento confirmado.</strong> Você já pode voltar ao app
 router.post("/checkout", requireCustomer, async (req, res) => {
   const { module, referenceId, mercadoPagoMethod, paymentToken } = req.body || {};
   const deviceId = typeof req.body?.deviceId === "string" && DEVICE_ID_RE.test(req.body.deviceId) ? req.body.deviceId : undefined;
+  const deviceStatus = typeof req.body?.deviceStatus === "string" && /^[a-z0-9-]{1,20}$/.test(req.body.deviceStatus) ? req.body.deviceStatus : "app-antigo";
   const requestedPaymentSource = req.body?.paymentSource;
   const paymentSource = requestedPaymentSource === "carteira" ? "wallet" : requestedPaymentSource;
   if (typeof module !== "string" || typeof referenceId !== "string" || !["mercado_pago", "wallet"].includes(paymentSource) || !METHODS.includes(mercadoPagoMethod)) { res.status(400).json({ error: "invalid_checkout_request" }); return; }
@@ -1020,6 +1021,7 @@ router.post("/checkout", requireCustomer, async (req, res) => {
       paymentAttempt: attempt,
       ...payerInfo,
       ...(deviceId ? { deviceId } : {}),
+      deviceStatus,
     } : {};
     const marketplaceMetadata = stagedPercent === null ? {} : {
       motoristaId: stagedSellerId,
