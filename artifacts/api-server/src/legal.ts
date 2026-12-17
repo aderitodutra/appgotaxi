@@ -225,3 +225,57 @@ export const termosDeUso = `<!DOCTYPE html>
   <footer>© 2026 GoTaxi Brasil Plus. Todos os direitos reservados.</footer>
 </body>
 </html>`;
+
+export const excluirConta = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Excluir conta — GoTaxi Brasil</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f5; color: #222; }
+    header { background: #2563EB; color: white; padding: 28px 24px; text-align: center; }
+    header h1 { font-size: 22px; font-weight: 700; }
+    header p { font-size: 13px; margin-top: 6px; opacity: 0.85; }
+    .container { max-width: 800px; margin: 32px auto; background: white; border-radius: 12px; padding: 36px 40px; box-shadow: 0 2px 12px rgba(0,0,0,0.06); }
+    h2 { font-size: 16px; font-weight: 700; color: #2563EB; margin: 28px 0 10px; }
+    p, li { font-size: 14px; line-height: 1.75; color: #444; }
+    ol, ul { padding-left: 20px; margin-top: 8px; }
+    li { margin-bottom: 6px; }
+    footer { text-align: center; padding: 24px; font-size: 12px; color: #999; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>GoTaxi Brasil</h1>
+    <p>Exclusão de conta e dados</p>
+  </header>
+  <div class="container">
+    <p>Esta página explica como clientes, motoristas e entregadores dos aplicativos <strong>GoTaxi Brasil</strong> e <strong>GoTaxi Brasil Pro</strong> podem pedir a exclusão da conta e dos dados pessoais.</p>
+
+    <h2>Como pedir a exclusão</h2>
+    <ol>
+      <li>Envie um e-mail para <strong>privacidade@gotaxibrasil.com.br</strong> com o assunto <strong>"Excluir minha conta"</strong>.</li>
+      <li>Informe seu nome e o telefone cadastrado no aplicativo. Se a conta tiver e-mail, envie o pedido a partir dele.</li>
+      <li>Podemos pedir uma confirmação para garantir que o pedido foi feito pelo dono da conta.</li>
+      <li>A conta é excluída em até <strong>30 dias</strong> e você recebe uma confirmação por e-mail.</li>
+    </ol>
+
+    <h2>Dados excluídos</h2>
+    <ul>
+      <li>Nome, e-mail, telefone, endereço e foto de perfil.</li>
+      <li>Documentos e fotos enviados no cadastro de motorista ou entregador.</li>
+      <li>Endereços salvos, cartões salvos (identificadores do Mercado Pago), chave Pix e tokens de notificação.</li>
+      <li>Histórico de localização vinculado à conta.</li>
+    </ul>
+
+    <h2>Dados mantidos</h2>
+    <p>Por obrigação legal, fiscal e para prevenção de fraudes, mantemos pelo prazo exigido em lei (em geral até 5 anos) apenas os registros de corridas, pedidos, pagamentos e repasses. Depois desse prazo, esses dados também são excluídos.</p>
+
+    <h2>Dúvidas</h2>
+    <p>E-mail: <strong>privacidade@gotaxibrasil.com.br</strong></p>
+  </div>
+  <footer>© 2026 GoTaxi Brasil. Todos os direitos reservados.</footer>
+</body>
+</html>`;

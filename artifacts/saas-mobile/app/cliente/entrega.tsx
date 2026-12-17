@@ -433,7 +433,9 @@ export default function ClienteEntrega() {
       return;
     }
     if (formaPagamento === "card_app" && !paymentToken) {
-      if (!customer?.token || !savedCard) {
+      const card = savedCard ?? (customer?.token ? await getSavedCard(customer.token).catch(() => null) : null);
+      if (card && !savedCard) setSavedCard(card);
+      if (!customer?.token || !card) {
         Alert.alert("Cartão necessário", "Cadastre um cartão em Perfil > Pagamento antes de continuar.");
         return;
       }
