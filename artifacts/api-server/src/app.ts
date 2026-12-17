@@ -4,7 +4,7 @@ import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import router from "./routes";
-import { politicaPrivacidade, termosDeUso } from "./legal";
+import { excluirConta, politicaPrivacidade, termosDeUso } from "./legal";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { serveImageFromStorage } from "./lib/uploadImage";
@@ -74,6 +74,8 @@ app.get("/api/politica-de-privacidade", async (_req, res) => serveLegalPage("pol
 
 app.get("/termos-de-uso", async (_req, res) => serveLegalPage("termos_de_uso", termosDeUso, res as Response));
 app.get("/api/termos-de-uso", async (_req, res) => serveLegalPage("termos_de_uso", termosDeUso, res as Response));
+
+app.get(["/excluir-conta", "/api/excluir-conta"], (_req, res) => { res.type("html").send(excluirConta); });
 
 app.get(["/api/images/:folder/:file", "/images/:folder/:file"], async (req: Request, res: Response) => {
   const { folder, file } = req.params;
