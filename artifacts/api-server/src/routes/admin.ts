@@ -10,7 +10,7 @@ import { ensureViagemSchema, normalizarGenero } from "../lib/viagemMulher";
 import { upsertRepasseSemana } from "./motorista-app";
 import path from "path";
 import fs from "fs/promises";
-import { requireAdmin, signAdminToken, isAllowedAdminEmail, loginLockedMinutes, registerLoginFailure, clearLoginFailures } from "../lib/adminAuth";
+import { requireAdmin, signAdminToken, isAllowedAdminEmail, beginLoginAttempt, clearLoginAttempts, clientIp } from "../lib/adminAuth";
 
 const router: IRouter = Router();
 
@@ -23,23 +23,21 @@ router.post("/login", async (req, res) => {
     const email = String(req.body?.email || "").trim().toLowerCase();
     const senha = String(req.body?.senha || "");
     if (!email || !senha) return res.status(400).json({ error: "invalid_credentials" });
-    const locked = loginLockedMinutes(req, email);
+    const locked = beginLoginAttempt(req);
     if (locked) return res.status(429).json({ error: "too_many_attempts", message: `Muitas tentativas. Tente de novo em ${locked} min.` });
     const [user] = await db.select().from(usuariosTable).where(sql`LOWER(TRIM(${usuariosTable.email})) = ${email}`).limit(1);
     const bcrypt = await import("bcryptjs");
     const ok = !!user && String(user.senhaHash || "").startsWith("$2") && await bcrypt.compare(senha, user.senhaHash);
     if (!user || !ok) {
-      registerLoginFailure(req, email);
-      console.warn(`[admin-login] falha email=${email} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
+      console.warn(`[admin-login] falha email=${JSON.stringify(email)} ip=${clientIp(req)}`);
       return res.status(401).json({ error: "invalid_credentials" });
     }
     if (user.papel !== "admin" || (user as any).ativo === false || !isAllowedAdminEmail(user.email)) {
-      registerLoginFailure(req, email);
-      console.warn(`[admin-login] bloqueado (nao e super admin) email=${email} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
+      console.warn(`[admin-login] bloqueado (nao e super admin) email=${JSON.stringify(email)} ip=${clientIp(req)}`);
       return res.status(403).json({ error: "not_admin" });
     }
-    clearLoginFailures(req, email);
-    console.log(`[admin-login] ok id=${user.id} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
+    clearLoginAttempts(req);
+    console.log(`[admin-login] ok id=${user.id} ip=${clientIp(req)}`);
     const token = signAdminToken(user);
     return res.json({ token, user: { id: user.id, nome: user.nome, email: user.email, papel: user.papel } });
   } catch (err) {
@@ -379,6 +377,14 @@ router.patch("/usuarios/:id", requireAdmin, async (req, res) => {
     }
 
     if (!sets.length) return res.status(400).json({ error: "nothing to update" });
+    if (email !== undefined || papel !== undefined) {
+      const cur = ((await db.execute(`SELECT email, papel FROM usuarios WHERE id = ${id} LIMIT 1`)) as any).rows?.[0];
+      const finalPapel = papel !== undefined ? String(papel) : cur?.papel;
+      const finalEmail = email !== undefined ? String(email).trim().toLowerCase() : cur?.email;
+      if (finalPapel === "admin" && !isAllowedAdminEmail(finalEmail)) {
+        return res.status(400).json({ error: "email_fora_super_admin", message: "Este e-mail não está em SUPER_ADMIN_EMAIL no Easypanel. Atualize lá primeiro, senão o Super Admin perde o acesso." });
+      }
+    }
     try {
       const rows = await db.execute(
         `UPDATE usuarios SET ${sets.join(", ")} WHERE id = ${id} RETURNING id, nome, email, papel, empresa_id, ativo, genero`

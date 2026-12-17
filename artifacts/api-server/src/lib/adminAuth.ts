@@ -90,37 +90,36 @@ export async function checkAdmin(req: Request, res: Response): Promise<number | 
   }
 }
 
-// ── Login brute-force protection (in memory, per IP) ──────────────────────────
-// Keyed by IP so an attacker cannot lock the real admin out by spamming the e-mail.
-const MAX_FAILS = 5;
+// ── Login brute-force protection (in memory, per client IP) ───────────────────
+// Keyed by IP only, so an attacker cannot lock the real admin out by spamming the e-mail.
+const MAX_ATTEMPTS = 5;
 const LOCK_MS = 15 * 60 * 1000;
-const fails = new Map<string, { count: number; until: number }>();
+const attempts = new Map<string, { count: number; until: number }>();
+const PRIVATE_IP = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)|^(::1$|f[cd])/i;
 
-function keys(req: Request, email: string): string[] {
-  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
-  return [`ip:${ip}`, `ip:${ip}|${String(email || "").trim().toLowerCase()}`];
+/** Rightmost public IP: entries left of it in X-Forwarded-For can be forged by the client. */
+export function clientIp(req: Request): string {
+  const chain = [...String(req.headers["x-forwarded-for"] || "").split(","), String(req.socket?.remoteAddress || "")]
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (let i = chain.length - 1; i >= 0; i--) if (!PRIVATE_IP.test(chain[i])) return chain[i];
+  return chain[chain.length - 1] || "unknown";
 }
 
-/** Minutes left on the lock, or 0 if the login may proceed. */
-export function loginLockedMinutes(req: Request, email: string): number {
+/**
+ * Counts a login attempt before the password is checked (so parallel requests are limited too).
+ * Returns the minutes left on the lock, or 0 if the attempt may proceed.
+ */
+export function beginLoginAttempt(req: Request): number {
   const now = Date.now();
-  let max = 0;
-  for (const k of keys(req, email)) {
-    const f = fails.get(k);
-    if (f && f.count >= MAX_FAILS && f.until > now) max = Math.max(max, f.until - now);
-  }
-  return max ? Math.ceil(max / 60000) : 0;
+  if (attempts.size > 10000) for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
+  const key = clientIp(req);
+  const a = attempts.get(key);
+  if (a && a.until > now && a.count >= MAX_ATTEMPTS) return Math.ceil((a.until - now) / 60000);
+  attempts.set(key, { count: a && a.until > now ? a.count + 1 : 1, until: now + LOCK_MS });
+  return 0;
 }
 
-export function registerLoginFailure(req: Request, email: string): void {
-  const now = Date.now();
-  for (const k of keys(req, email)) {
-    const f = fails.get(k);
-    const count = f && f.until > now ? f.count + 1 : 1;
-    fails.set(k, { count, until: now + LOCK_MS });
-  }
-}
-
-export function clearLoginFailures(req: Request, email: string): void {
-  for (const k of keys(req, email)) fails.delete(k);
+export function clearLoginAttempts(req: Request): void {
+  attempts.delete(clientIp(req));
 }
