@@ -1801,12 +1801,14 @@ export async function syncPartnerOrderPayment(transactionId: number) {
       metodo_pagamento = CASE WHEN ${pagamentoStatus} = 'pago' THEN ${forma} ELSE metodo_pagamento END,
       status = CASE WHEN ${failed} AND status = 'agendado' THEN 'cancelado' ELSE status END WHERE id = ${id}`);
   } else {
-    const cancelled = await db.execute(sql`UPDATE viagens_passagens SET pagamento_status = ${pagamentoStatus},
-      forma_pagamento = CASE WHEN ${pagamentoStatus} = 'pago' THEN ${forma} ELSE forma_pagamento END,
-      status = CASE WHEN ${failed} AND status = 'confirmado' THEN 'cancelado' ELSE status END
-      WHERE id = ${id} RETURNING (${failed} AND status = 'cancelado') AS liberar, horario_id`);
-    const row = cancelled.rows[0] as any;
-    if (row?.liberar) await db.execute(sql`UPDATE viagens_horarios SET vagas_ocupadas = GREATEST(0, vagas_ocupadas - 1) WHERE id = ${row.horario_id}`);
+    await db.execute(sql`UPDATE viagens_passagens SET pagamento_status = ${pagamentoStatus},
+      forma_pagamento = CASE WHEN ${pagamentoStatus} = 'pago' THEN ${forma} ELSE forma_pagamento END WHERE id = ${id}`);
+    if (failed) {
+      // Só quem efetivamente muda de confirmado para cancelado devolve a vaga (checkout e webhook podem chegar juntos).
+      const cancelled = await db.execute(sql`UPDATE viagens_passagens SET status = 'cancelado' WHERE id = ${id} AND status = 'confirmado' RETURNING horario_id`);
+      const row = cancelled.rows[0] as any;
+      if (row?.horario_id) await db.execute(sql`UPDATE viagens_horarios SET vagas_ocupadas = GREATEST(0, vagas_ocupadas - 1) WHERE id = ${row.horario_id}`);
+    }
   }
 }
 
@@ -1837,6 +1839,11 @@ async function partnerCheckout(req: Request, res: Response, input: {
   if (order.customerId !== customerId) { res.status(403).json({ error: "service_not_owned_by_customer", message: "Este pedido não pertence à sua conta." }); return; }
   if (["cancelado", "cancelada"].includes(order.status)) { res.status(409).json({ error: "order_cancelled", message: "Este pedido foi cancelado." }); return; }
   if (method === "wallet" && !(await carteiraServicosAtiva())) { res.status(409).json({ error: "wallet_disabled", message: "A Carteira está desativada no momento." }); return; }
+  if (method !== "wallet") {
+    const configs = await db.execute(sql`SELECT enabled FROM empresa_mercado_pago_configs WHERE empresa_id = ${order.empresaId} LIMIT 1`);
+    const partnerConfig = configs.rows[0] as any;
+    if (partnerConfig && !partnerConfig.enabled) { res.status(409).json({ error: "partner_mercado_pago_disabled", message: "Este parceiro não aceita pagamento pelo Mercado Pago." }); return; }
+  }
 
   const commissionPercent = await empresaCommissionPercent(order.empresaId);
   const appCents = Math.min(order.amountCents, Math.round(order.amountCents * commissionPercent / 100));
