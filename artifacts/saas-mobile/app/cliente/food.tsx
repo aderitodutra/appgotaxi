@@ -559,6 +559,7 @@ export default function ClienteFood() {
     if (showCarrinho) {
       return (
         <View style={[styles.container, { backgroundColor: colors.background }]}>
+          {appPay.element}
           {enviandoPedido && (
             <View style={{ position: "absolute", inset: 0, zIndex: 99, backgroundColor: "#00000060", alignItems: "center", justifyContent: "center" }}>
               <View style={{ backgroundColor: colors.card, borderRadius: 16, padding: 28, alignItems: "center", gap: 14 }}>
