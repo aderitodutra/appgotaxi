@@ -1,8 +1,8 @@
 import { Router, type IRouter } from "express";
+import { registrarPedidoParceiro } from "./payments";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { ensurePushTables } from "../lib/ensurePushTables";
-import { verifyCustomerToken } from "../lib/customerToken";
 
 const router: IRouter = Router();
 
@@ -27,22 +27,22 @@ function requireCliente(req: any, res: any): number | null {
 router.post("/push-token", async (req, res) => {
   try {
     await ensurePushTables();
-    const { token: authToken, pushToken } = req.body;
-    const modulo = typeof req.body.modulo === "string" && req.body.modulo ? req.body.modulo : null;
-    if (typeof pushToken !== "string" || !pushToken) return res.status(400).json({ error: "bad_request", message: "pushToken obrigatório" });
+    const { token: authToken, pushToken, modulo } = req.body;
+    if (!pushToken) return res.status(400).json({ error: "bad_request", message: "pushToken obrigatório" });
 
     let usuarioId: number | null = null;
-    if (typeof authToken === "string" && authToken) usuarioId = verifyCustomerToken(authToken);
+    if (authToken) usuarioId = decodeClienteToken(authToken);
 
     await db.execute(sql`
       INSERT INTO push_tokens (usuario_id, token, plataforma, modulos, ativo, atualizado_em)
-      VALUES (${usuarioId}, ${pushToken}, 'expo', ${modulo ? sql`ARRAY[${modulo}::text]` : sql`'{}'::text[]`}, true, NOW())
+      VALUES (${usuarioId}, ${pushToken}, 'expo', ${modulo ? sql`ARRAY[${modulo}]::text[]` : sql`'{}'::text[]`}, true, NOW())
       ON CONFLICT (token) DO UPDATE SET
         usuario_id = COALESCE(EXCLUDED.usuario_id, push_tokens.usuario_id),
-        modulos = ${modulo ? sql`CASE
-          WHEN COALESCE(push_tokens.modulos, '{}'::text[]) @> ARRAY[${modulo}::text] THEN push_tokens.modulos
-          ELSE array_append(COALESCE(push_tokens.modulos, '{}'::text[]), ${modulo}::text)
-        END` : sql`push_tokens.modulos`},
+        modulos = CASE
+          WHEN ${modulo} IS NOT NULL AND NOT (push_tokens.modulos @> ARRAY[${modulo}]::text[])
+          THEN array_append(push_tokens.modulos, ${modulo})
+          ELSE push_tokens.modulos
+        END,
         ativo = true,
         atualizado_em = NOW()
     `);
@@ -161,6 +161,7 @@ router.post("/passagens", async (req, res) => {
     `);
 
     const passagemId = (inserted.rows[0] as any)?.id;
+    await registrarPedidoParceiro("passagens", Number(passagemId), req).catch(e => console.error("[cliente/passagens] pagamento pelo app", e));
 
     // Update vagas_ocupadas
     await db.execute(`

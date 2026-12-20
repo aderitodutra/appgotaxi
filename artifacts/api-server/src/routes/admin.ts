@@ -484,13 +484,15 @@ router.get("/repasses", requireAdmin, async (_req, res) => {
     const semanaFim = sunday.toISOString().split("T")[0];
 
     // Upsert repasse for each active empresa
+    // Pedidos pagos pelo app já tiveram a comissão retida pela GoTaxi: não entram na taxa semanal.
+    await db.execute(`ALTER TABLE pedidos_pdv ADD COLUMN IF NOT EXISTS pagamento_status TEXT`);
     const empresas = await db.execute(`SELECT id FROM empresas WHERE ativo = true`);
     for (const emp of empresas.rows as any[]) {
       const rec = await db.execute(`
         SELECT
           COALESCE(
             (SELECT SUM(total) FROM pedidos_pdv
-             WHERE empresa_id = ${emp.id} AND status = 'entregue'
+             WHERE empresa_id = ${emp.id} AND status = 'entregue' AND COALESCE(pagamento_status, '') <> 'pago'
              AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'),
             0
           ) +
@@ -963,6 +965,87 @@ router.post("/repasses/manual/:profissionalId/pagar", requireAdmin, async (req, 
         || jsonb_build_object('repasseManualId', ${String(repasse.id)}::text, 'repasseManualEm', NOW()::text)
         WHERE id IN (${sql.join(rows.map(r => sql`${Number(r.id)}`), sql`, `)})`);
       await tx.execute(sql`UPDATE motoristas_app SET saldo = ROUND((COALESCE(saldo, 0) - ${total / 100})::numeric, 2) WHERE id = ${profissionalId}`);
+      return repasse;
+    });
+    if (!result) return res.status(409).json({ error: "nothing_to_pay" });
+    return res.json(result);
+  } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
+});
+
+// ── Repasse manual a empresas parceiras (Alimentação, E-commerce, Serviços, Tur Viagens) ──
+async function ensureRepassesParceirosTable() {
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS repasses_manuais_parceiros (
+    id SERIAL PRIMARY KEY,
+    empresa_id INTEGER NOT NULL,
+    valor_cents INTEGER NOT NULL,
+    quantidade INTEGER NOT NULL,
+    observacao TEXT,
+    pago_em TIMESTAMP NOT NULL DEFAULT NOW()
+  )`);
+}
+const REPASSE_PARCEIRO_ITENS = sql`SELECT pt.id, pt.module, pt.reference_id, pt.payment_source, pt.method,
+    pt.gross_amount_cents, (pt.metadata->>'appFeeCents')::int AS app_cents,
+    (pt.metadata->>'mercadoPagoFeeCents')::int AS mercado_pago_cents,
+    (pt.metadata->>'parceiroCents')::int AS profissional_cents,
+    pt.empresa_id AS profissional_id,
+    NULLIF(pt.metadata->>'repasseParceiroId', '')::int AS repasse_id, pt.updated_at
+  FROM payment_transactions pt
+  WHERE pt.module IN ('food', 'ecommerce', 'servicos', 'passagens') AND pt.status = 'approved'
+    AND pt.metadata->>'chargeAccount' = 'gotaxi' AND pt.metadata->>'parceiroCents' IS NOT NULL`;
+
+// ── GET /api/admin/repasses/manual-parceiros ─────────────────────────────────
+router.get("/repasses/manual-parceiros", requireAdmin, async (_req, res) => {
+  try {
+    await ensureRepassesParceirosTable();
+    const itens = await db.execute(sql`SELECT * FROM (${REPASSE_PARCEIRO_ITENS}) i
+      WHERE i.repasse_id IS NULL OR i.repasse_id IN (SELECT id FROM repasses_manuais_parceiros ORDER BY id DESC LIMIT 200)
+      ORDER BY i.updated_at DESC`);
+    const pagos = await db.execute(sql`SELECT r.*, r.empresa_id AS profissional_id, e.nome AS profissional_nome, 'parceiro' AS tipo_profissional
+      FROM repasses_manuais_parceiros r LEFT JOIN empresas e ON e.id = r.empresa_id ORDER BY r.id DESC LIMIT 200`);
+    const empresas = await db.execute(sql`SELECT id, nome, telefone, chave_pix AS pix_chave, tipo_chave_pix AS pix_tipo FROM empresas
+      WHERE id IN (SELECT DISTINCT empresa_id FROM payment_transactions WHERE module IN ('food', 'ecommerce', 'servicos', 'passagens') AND metadata->>'chargeAccount' = 'gotaxi')`);
+    const byEmpresa = new Map<number, any>();
+    for (const e of empresas.rows as any[]) byEmpresa.set(Number(e.id), { ...e, tipo_profissional: "parceiro", total_cents: 0, itens: [] });
+    for (const i of itens.rows as any[]) {
+      if (i.repasse_id !== null) continue;
+      let empresa = byEmpresa.get(Number(i.profissional_id));
+      if (!empresa) {
+        empresa = { id: Number(i.profissional_id), nome: `Empresa #${i.profissional_id} (excluída)`, tipo_profissional: "parceiro", total_cents: 0, itens: [] };
+        byEmpresa.set(empresa.id, empresa);
+      }
+      empresa.total_cents += Number(i.profissional_cents);
+      empresa.itens.push(i);
+    }
+    const pendentes = [...byEmpresa.values()].filter(e => e.itens.length).sort((a, b) => b.total_cents - a.total_cents);
+    const historico = (pagos.rows as any[]).map(r => ({ ...r, itens: (itens.rows as any[]).filter(i => Number(i.repasse_id) === Number(r.id)) }));
+    return res.json({ pendentes, pagos: historico });
+  } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
+});
+
+// ── POST /api/admin/repasses/manual-parceiros/:empresaId/pagar ───────────────
+router.post("/repasses/manual-parceiros/:empresaId/pagar", requireAdmin, async (req, res) => {
+  const empresaId = Number(req.params.empresaId);
+  const ids = Array.isArray(req.body?.transactionIds) ? req.body.transactionIds.map(Number).filter(Number.isInteger) : [];
+  const observacao = typeof req.body?.observacao === "string" ? req.body.observacao.slice(0, 500) : null;
+  if (!Number.isInteger(empresaId) || !ids.length) return res.status(400).json({ error: "invalid_request" });
+  try {
+    await ensureRepassesParceirosTable();
+    const result = await db.transaction(async tx => {
+      const locked = await tx.execute(sql`SELECT id FROM payment_transactions
+        WHERE id IN (${sql.join(ids.map((id: number) => sql`${id}`), sql`, `)}) ORDER BY id FOR UPDATE`);
+      if (!locked.rows.length) return null;
+      const pendentes = await tx.execute(sql`SELECT * FROM (${REPASSE_PARCEIRO_ITENS}) i
+        WHERE i.repasse_id IS NULL AND i.profissional_id = ${empresaId}
+          AND i.id IN (${sql.join(ids.map((id: number) => sql`${id}`), sql`, `)})`);
+      const rows = pendentes.rows as any[];
+      if (!rows.length || rows.length !== new Set(ids).size) return null;
+      const total = rows.reduce((sum, r) => sum + Number(r.profissional_cents), 0);
+      const inserted = await tx.execute(sql`INSERT INTO repasses_manuais_parceiros (empresa_id, valor_cents, quantidade, observacao)
+        VALUES (${empresaId}, ${total}, ${rows.length}, ${observacao}) RETURNING *`);
+      const repasse = inserted.rows[0] as any;
+      await tx.execute(sql`UPDATE payment_transactions SET metadata = COALESCE(metadata, '{}'::jsonb)
+        || jsonb_build_object('repasseParceiroId', ${String(repasse.id)}::text, 'repasseParceiroEm', NOW()::text)
+        WHERE id IN (${sql.join(rows.map(r => sql`${Number(r.id)}`), sql`, `)})`);
       return repasse;
     });
     if (!result) return res.status(409).json({ error: "nothing_to_pay" });

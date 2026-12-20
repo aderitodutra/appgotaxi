@@ -2,6 +2,8 @@ export type PaymentOptions = {
   receber_direto: boolean;
   mercado_pago: boolean;
   carteira: boolean;
+  /** Parceiro conectou o Mercado Pago e pode receber Pix pelo app. */
+  pix_parceiro?: boolean;
   beta: boolean;
   sandbox: boolean;
 };
@@ -52,6 +54,8 @@ export type CheckoutResponse = {
   balanceCents?: number;
   message?: string;
   sandbox?: boolean;
+  paymentStatus?: string;
+  pix?: { qrCode?: string | null; qrCodeBase64?: string | null; ticketUrl?: string | null } | null;
 };
 
 export type WalletPixTopup = {
@@ -104,6 +108,7 @@ export async function getPaymentOptions(empresaId: number | string, token?: stri
     receber_direto: data.directPayment !== false,
     mercado_pago: data.mercadoPago === true,
     carteira: data.wallet !== false,
+    pix_parceiro: data.partnerPix !== false,
     beta: data.beta === true,
     sandbox: data.sandbox !== false,
   };
