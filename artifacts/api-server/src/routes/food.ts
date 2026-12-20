@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { registrarPedidoParceiro } from "./payments";
 import { db } from "@workspace/db";
 import { restaurantesTable, itensCardapioTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
@@ -374,6 +375,7 @@ router.post("/pedido", async (req, res) => {
       },
     });
     sendExpoPushToEmpresa(Number(empresa_id), "🛎️ Novo Pedido! (Cardápio)", `${cliente_nome || "Cliente"} — R$ ${totalNum.toFixed(2)}`);
+    await registrarPedidoParceiro("food", Number(pedido.id), req).catch(e => console.error("[food/pedido] cliente do pedido", e));
 
     return res.status(201).json({ id: pedido.id, status: pedido.status, credito_descontado: creditoDescontado });
   } catch (err) {

@@ -161,7 +161,9 @@ export default function PaymentSelector({
 
       {selectedSource === "mercado_pago" && (
         <View style={{ gap: 8, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border }}>
-          {MP_METHODS.map(m => renderMethod(m, true))}
+          {MP_METHODS
+            .filter(m => (m.id !== "pix" || options.pix_parceiro !== false) && (m.id !== "carteira" || options.carteira))
+            .map(m => renderMethod(m, true))}
         </View>
       )}
     </View>

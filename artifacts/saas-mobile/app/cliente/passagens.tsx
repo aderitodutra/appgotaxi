@@ -12,7 +12,8 @@ import Colors from "@/constants/colors";
 import { useCustomerAuth } from "@/context/CustomerAuthContext";
 import { useAuthGate } from "@/components/AuthGate";
 import PaymentSelector from "@/components/PaymentSelector";
-import { getWallet, checkoutPayment } from "@/api/payments";
+import { getWallet } from "@/api/payments";
+import { useAppPayment } from "@/components/useAppPayment";
 import * as Linking from "expo-linking";
 
 const MOD_COLOR = Colors.modules.passagens;
@@ -137,6 +138,7 @@ export default function ClientePassagens() {
   const isDark = colorScheme === "dark";
   const colors = isDark ? Colors.dark : Colors.light;
   const { customer, isLoggedIn } = useCustomerAuth();
+  const appPay = useAppPayment(customer?.token);
   const { requireAuth } = useAuthGate("/cliente/passagens");
   const params = useLocalSearchParams<{ empresaId?: string; nomeEmpresa?: string; corEmpresa?: string }>();
   const empresaId = params.empresaId ? Number(params.empresaId) : null;
@@ -325,6 +327,13 @@ export default function ClientePassagens() {
       ]);
       return;
     }
+    const appMethod = paymentSource === "mercado_pago" ? formaPag : null;
+    let appPaymentToken: string | undefined;
+    if (appMethod) {
+      const preparo = await appPay.prepare(appMethod, Number(horarioSel!.preco), walletBalance);
+      if (!preparo.ok) return;
+      appPaymentToken = preparo.paymentToken;
+    }
     setComprando(true);
     setErroCompra("");
     try {
@@ -336,6 +345,7 @@ export default function ClientePassagens() {
           assento: assento.trim(),
           valor: horarioSel!.preco,
           forma_pagamento: formaPag,
+          payment_source: appMethod ? (appMethod === "carteira" ? "wallet" : "mercado_pago") : "direto",
           passageiro_nome: passageiroNome.trim(),
           passageiro_cpf: passageiroCpf.replace(/\D/g, ""),
         }),
@@ -343,22 +353,10 @@ export default function ClientePassagens() {
       if (r.ok) {
         const data = await r.json();
         
-        if (paymentSource === "mercado_pago") {
-          try {
-            const checkout = await checkoutPayment(customer?.token || "", {
-              module: "passagens",
-              referenceId: data.id,
-              paymentSource: "mercado_pago",
-              mercadoPagoMethod: formaPag as any
-            });
-            if (checkout.sandboxInitPoint) {
-              Linking.openURL(checkout.sandboxInitPoint);
-            } else if (checkout.initPoint) {
-              Linking.openURL(checkout.initPoint);
-            }
-          } catch (e: any) {
-            Alert.alert("Aviso", "Passagem comprada, mas falha ao iniciar o Mercado Pago.");
-          }
+        if (appMethod) {
+          const resultado = await appPay.pay("passagens", data.id, appMethod, appPaymentToken);
+          if (resultado === "rejeitado") { setComprando(false); return; }
+          if (appMethod === "carteira") setWalletBalance(prev => Math.max(0, prev - Math.round(Number(horarioSel!.preco) * 100)));
         }
         
         setConfirmadoId({ id: data.id, codigo: data.codigo });
@@ -498,6 +496,7 @@ export default function ClientePassagens() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {appPay.element}
       {/* HEADER */}
       <View style={[styles.header, { paddingTop: topPadding + 16, backgroundColor: MOD_COLOR }]}>
         <Pressable onPress={activeTab === "busca" ? goBack : () => setActiveTab("busca")} style={styles.backBtn}>

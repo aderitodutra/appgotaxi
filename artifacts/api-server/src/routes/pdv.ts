@@ -869,10 +869,13 @@ router.post("/repasse/:id/comprovante", upload.single("comprovante"), async (req
 //   • Encomendas               → encomendas.valor_frete (status='entregue')
 //   • Tur Viagens (passagens)  → viagens_passagens.valor (status='confirmado')
 async function upsertRepasseEmpresa(empresaId: number, semanaInicio: string, semanaFim: string, taxa: number) {
+  // Vendas pagas pelo app já tiveram a comissão retida pela GoTaxi: não entram na taxa semanal.
+  await db.execute(`ALTER TABLE pedidos_pdv ADD COLUMN IF NOT EXISTS pagamento_status TEXT`);
+  await db.execute(`ALTER TABLE viagens_passagens ADD COLUMN IF NOT EXISTS pagamento_status TEXT`);
   const rec = await db.execute(`
     SELECT
       COALESCE((SELECT SUM(total) FROM pedidos_pdv
-        WHERE empresa_id = ${empresaId} AND status = 'entregue'
+        WHERE empresa_id = ${empresaId} AND status = 'entregue' AND COALESCE(pagamento_status, '') <> 'pago'
         AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'), 0)
       +
       COALESCE((SELECT SUM(valor_frete) FROM encomendas
@@ -880,7 +883,7 @@ async function upsertRepasseEmpresa(empresaId: number, semanaInicio: string, sem
         AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'), 0)
       +
       COALESCE((SELECT SUM(valor) FROM viagens_passagens
-        WHERE empresa_id = ${empresaId} AND status = 'confirmado'
+        WHERE empresa_id = ${empresaId} AND status = 'confirmado' AND COALESCE(pagamento_status, '') <> 'pago'
         AND vendido_em >= '${semanaInicio}' AND vendido_em <= '${semanaFim} 23:59:59'), 0)
       AS receita
   `);

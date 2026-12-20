@@ -3,7 +3,7 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { creditWallet } from "../lib/wallet";
-import { divisaoCarteira, divisaoServico, pctApp } from "../lib/divisaoCarteira";
+import { divisaoCarteira, divisaoServico, pctApp, taxaMercadoPagoPct } from "../lib/divisaoCarteira";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { carteiraServicosAtiva, ensureViagemSchema, liberarTaxasReservadas, registrarTaxaCancelamento } from "../lib/viagemMulher";
 import { broadcastToEmpresa } from "./pdv";
@@ -566,7 +566,9 @@ router.get("/options/:empresaId", async (req, res) => {
   const partner = c.rows[0] as any;
   const global = await globalMercadoPagoConfig();
   const partnerEnabled = partner ? !!partner.enabled : true;
-  res.json({ empresaId, mercadoPago: globalIntegrationConfigured(global) && partnerEnabled, directPayment: partner ? !!partner.direct_payment_enabled : true, wallet: await carteiraServicosAtiva(), ...BETA });
+  await ensureEmpresaMercadoPagoSchema();
+  const pixConnection = await db.execute(sql`SELECT 1 FROM empresa_mercado_pago_connections WHERE empresa_id = ${empresaId} AND status = 'active' LIMIT 1`);
+  res.json({ empresaId, mercadoPago: globalIntegrationConfigured(global) && partnerEnabled, directPayment: partner ? !!partner.direct_payment_enabled : true, wallet: await carteiraServicosAtiva(), partnerPix: !!pixConnection.rows[0], ...BETA });
 });
 router.get("/partner-config", requirePartner, async (req, res) => {
   const r = await db.execute(sql`SELECT enabled, direct_payment_enabled FROM empresa_mercado_pago_configs WHERE empresa_id = ${(req as any).empresaId} LIMIT 1`);
@@ -964,6 +966,12 @@ router.post("/checkout", requireCustomer, async (req, res) => {
   const requestedPaymentSource = req.body?.paymentSource;
   const paymentSource = requestedPaymentSource === "carteira" ? "wallet" : requestedPaymentSource;
   if (typeof module !== "string" || typeof referenceId !== "string" || !["mercado_pago", "wallet"].includes(paymentSource) || !METHODS.includes(mercadoPagoMethod)) { res.status(400).json({ error: "invalid_checkout_request" }); return; }
+  if (isPartnerPaymentModule(module)) {
+    const partnerReference = Number(referenceId);
+    if (!Number.isInteger(partnerReference) || partnerReference <= 0) { res.status(400).json({ error: "invalid_checkout_request" }); return; }
+    await partnerCheckout(req, res, { module, referenceId: partnerReference, paymentSource, method: mercadoPagoMethod, paymentToken, deviceId, deviceStatus });
+    return;
+  }
   if (!["motorista", "entrega"].includes(module)) { res.status(400).json({ error: "checkout_only_available_for_service_finalization" }); return; }
   await ensureServicePaymentSchema();
   const order = await resolveAmount(module, referenceId);
@@ -1208,6 +1216,11 @@ router.post("/webhook/mercado-pago", async (req, res) => {
           WHERE external_reference = ${reference} AND module = 'wallet_topup' LIMIT 1`);
         knownTransaction = match.rows[0] as any;
       }
+      if (reference.startsWith("partner-")) {
+        const match = await db.execute(sql`SELECT metadata, module FROM payment_transactions
+          WHERE external_reference = ${reference} LIMIT 1`);
+        knownTransaction = match.rows[0] as any;
+      }
     }
     if (!knownTransaction) {
       await db.execute(sql`DELETE FROM mercado_pago_webhook_events WHERE provider_event_id = ${eventId}`);
@@ -1217,7 +1230,7 @@ router.post("/webhook/mercado-pago", async (req, res) => {
     const knownSellerId = Number(knownTransaction.metadata?.motoristaId);
     const token = ["motorista", "entrega"].includes(String(knownTransaction.module)) && knownTransaction.metadata?.chargeAccount !== "gotaxi"
       ? await sellerAccessToken(knownSellerId, String(knownTransaction.metadata?.sellerMercadoPagoUserId || ""))
-      : knownTransaction.module === PDV_MODULE
+      : knownTransaction.module === PDV_MODULE || (isPartnerPaymentModule(knownTransaction.module) && knownTransaction.metadata?.chargeAccount === "parceiro")
         ? await empresaSellerAccessToken(Number(knownTransaction.metadata?.empresaId), String(knownTransaction.metadata?.sellerMercadoPagoUserId || ""))
         : await globalAccessToken();
     if (!token) {
@@ -1277,6 +1290,7 @@ router.post("/webhook/mercado-pago", async (req, res) => {
       await settleServiceEarning(transaction.module, String(transaction.reference_id), Number(transaction.id));
     }
     if (transaction.module === PDV_MODULE) await syncPdvPedidoPayment(Number(transaction.id));
+    if (isPartnerPaymentModule(transaction.module)) await syncPartnerOrderPayment(Number(transaction.id));
     res.json({ received: true, ...BETA });
   } catch (err) {
     await db.execute(sql`DELETE FROM mercado_pago_webhook_events WHERE provider_event_id = ${eventId}`).catch(() => undefined);
@@ -1708,5 +1722,266 @@ router.get("/pdv/pedidos/:pedidoId/payment", requirePartner, async (req, res) =>
   }
   res.json(pdvPaymentResponse(row));
 });
+
+// ── Pagamento pelo app nos módulos de parceiros (Alimentação, E-commerce, Serviços, Tur Viagens) ──
+// Cartão salvo e Carteira: cobrados na conta GoTaxi, cobrança na hora e repasse manual ao parceiro.
+// Pix: cobrado direto na conta Mercado Pago do parceiro, com a comissão da GoTaxi como application_fee.
+export const PARTNER_PAYMENT_MODULES = ["food", "ecommerce", "servicos", "passagens"] as const;
+type PartnerModule = typeof PARTNER_PAYMENT_MODULES[number];
+export function isPartnerPaymentModule(module: unknown): module is PartnerModule {
+  return typeof module === "string" && (PARTNER_PAYMENT_MODULES as readonly string[]).includes(module);
+}
+const PARTNER_LABELS: Record<PartnerModule, string> = { food: "Pedido Alimentação", ecommerce: "Pedido E-commerce", servicos: "Agendamento", passagens: "Passagem" };
+
+let partnerPaymentSchemaReady: Promise<void> | null = null;
+export function ensurePartnerPaymentSchema() {
+  partnerPaymentSchemaReady ??= (async () => {
+    for (const statement of [
+      sql`ALTER TABLE pedidos_pdv ADD COLUMN IF NOT EXISTS customer_id INTEGER`,
+      sql`ALTER TABLE pedidos_pdv ADD COLUMN IF NOT EXISTS pagamento_status TEXT`,
+      sql`ALTER TABLE agendamentos ADD COLUMN IF NOT EXISTS customer_id INTEGER`,
+      sql`ALTER TABLE agendamentos ADD COLUMN IF NOT EXISTS pagamento_status TEXT`,
+      sql`ALTER TABLE viagens_passagens ADD COLUMN IF NOT EXISTS pagamento_status TEXT`,
+    ]) await db.execute(statement).catch(error => console.error("[pagamento parceiro] schema", error instanceof Error ? error.message : error));
+  })();
+  return partnerPaymentSchemaReady;
+}
+
+/** Grava o cliente logado no pedido e marca o pagamento pelo app como pendente. */
+export async function registrarPedidoParceiro(module: PartnerModule, referenceId: number, req: Request) {
+  const customerId = customerIdFromRequest(req);
+  const source = req.body?.payment_source;
+  const appPayment = source === "mercado_pago" || source === "wallet";
+  if (!customerId && !appPayment) return;
+  await ensurePartnerPaymentSchema();
+  const status = appPayment ? "pendente" : null;
+  if (module === "food" || module === "ecommerce") {
+    await db.execute(sql`UPDATE pedidos_pdv SET customer_id = COALESCE(${customerId}, customer_id),
+      pagamento_status = COALESCE(${status}, pagamento_status) WHERE id = ${referenceId}`);
+  } else if (module === "servicos") {
+    await db.execute(sql`UPDATE agendamentos SET customer_id = COALESCE(${customerId}, customer_id),
+      pagamento_status = COALESCE(${status}, pagamento_status) WHERE id = ${referenceId}`);
+  } else if (status) {
+    await db.execute(sql`UPDATE viagens_passagens SET pagamento_status = ${status} WHERE id = ${referenceId}`);
+  }
+}
+
+async function partnerOrder(module: PartnerModule, referenceId: number) {
+  const rows = module === "food" || module === "ecommerce"
+    ? await db.execute(sql`SELECT empresa_id, customer_id, status, total AS amount FROM pedidos_pdv WHERE id = ${referenceId} AND modulo = ${module} LIMIT 1`)
+    : module === "servicos"
+      ? await db.execute(sql`SELECT a.empresa_id, a.customer_id, a.status, COALESCE(c.preco, a.valor) AS amount
+          FROM agendamentos a LEFT JOIN servicos_catalogo c ON c.id = a.catalogo_id AND c.empresa_id = a.empresa_id WHERE a.id = ${referenceId} LIMIT 1`)
+      : await db.execute(sql`SELECT vp.empresa_id, vp.usuario_id AS customer_id, vp.status, COALESCE(vh.preco, vp.valor) AS amount
+          FROM viagens_passagens vp LEFT JOIN viagens_horarios vh ON vh.id = vp.horario_id WHERE vp.id = ${referenceId} LIMIT 1`);
+  const row = rows.rows[0] as any;
+  const amountCents = Math.round(Number(row?.amount) * 100);
+  if (!row || !Number.isInteger(amountCents) || amountCents <= 0) return null;
+  return { empresaId: Number(row.empresa_id), customerId: Number(row.customer_id) || null, status: String(row.status ?? ""), amountCents };
+}
+
+/** Reflete o resultado do pagamento no pedido. Recusado cancela o pedido para o parceiro não preparar. */
+export async function syncPartnerOrderPayment(transactionId: number) {
+  const rows = await db.execute(sql`SELECT module, reference_id, empresa_id, status, payment_source, method FROM payment_transactions WHERE id = ${transactionId} LIMIT 1`);
+  const tx = rows.rows[0] as any;
+  if (!tx || !isPartnerPaymentModule(tx.module)) return;
+  await ensurePartnerPaymentSchema();
+  const pagamentoStatus = paymentState(String(tx.status), String(tx.payment_source));
+  const failed = pagamentoStatus === "rejeitado";
+  const id = Number(tx.reference_id);
+  const forma = tx.payment_source === "wallet" ? "carteira_gotaxi" : "mercado_pago";
+  if (tx.module === "food" || tx.module === "ecommerce") {
+    await db.execute(sql`UPDATE pedidos_pdv SET pagamento_status = ${pagamentoStatus},
+      forma_pagamento = CASE WHEN ${pagamentoStatus} = 'pago' THEN ${forma} ELSE forma_pagamento END,
+      status = CASE WHEN ${failed} AND status IN ('novo', 'pendente') THEN 'cancelado' ELSE status END,
+      atualizado_em = NOW() WHERE id = ${id}`);
+    broadcastToEmpresa(Number(tx.empresa_id), { event: "pagamento_atualizado", pedidoId: id, pagamentoStatus, transactionId });
+  } else if (tx.module === "servicos") {
+    await db.execute(sql`UPDATE agendamentos SET pagamento_status = ${pagamentoStatus},
+      metodo_pagamento = CASE WHEN ${pagamentoStatus} = 'pago' THEN ${forma} ELSE metodo_pagamento END,
+      status = CASE WHEN ${failed} AND status = 'agendado' THEN 'cancelado' ELSE status END WHERE id = ${id}`);
+  } else {
+    await db.execute(sql`UPDATE viagens_passagens SET pagamento_status = ${pagamentoStatus},
+      forma_pagamento = CASE WHEN ${pagamentoStatus} = 'pago' THEN ${forma} ELSE forma_pagamento END WHERE id = ${id}`);
+    if (failed) {
+      // Só quem efetivamente muda de confirmado para cancelado devolve a vaga (checkout e webhook podem chegar juntos).
+      const cancelled = await db.execute(sql`UPDATE viagens_passagens SET status = 'cancelado' WHERE id = ${id} AND status = 'confirmado' RETURNING horario_id`);
+      const row = cancelled.rows[0] as any;
+      if (row?.horario_id) await db.execute(sql`UPDATE viagens_horarios SET vagas_ocupadas = GREATEST(0, vagas_ocupadas - 1) WHERE id = ${row.horario_id}`);
+    }
+  }
+}
+
+function partnerCheckoutResponse(row: any, message?: string) {
+  const metadata = (row.metadata || {}) as Record<string, any>;
+  const pending = !TERMINAL_STATUSES.has(String(row.status));
+  return {
+    transactionId: Number(row.id),
+    status: row.status === "approved" ? "approved" : ["rejected", "cancelled", "refunded"].includes(String(row.status)) ? "rejected" : "pending",
+    paymentStatus: paymentState(String(row.status), String(row.payment_source)),
+    pix: pending && row.method === "pix" ? sanitizedPixData(metadata.pix) : null,
+    ...(message ? { message } : {}),
+    ...BETA,
+  };
+}
+
+async function partnerCheckout(req: Request, res: Response, input: {
+  module: PartnerModule; referenceId: number; paymentSource: "mercado_pago" | "wallet"; method: Method;
+  paymentToken?: string; deviceId?: string; deviceStatus: string;
+}) {
+  const { module, referenceId, paymentSource, method } = input;
+  const customerId = Number((req as any).customerId);
+  if ((paymentSource === "wallet") !== (method === "wallet")) { res.status(400).json({ error: "invalid_checkout_request" }); return; }
+  await ensureServicePaymentSchema();
+  await ensurePartnerPaymentSchema();
+  const order = await partnerOrder(module, referenceId);
+  if (!order) { res.status(404).json({ error: "authoritative_order_not_found", message: "Pedido não encontrado." }); return; }
+  if (order.customerId !== customerId) { res.status(403).json({ error: "service_not_owned_by_customer", message: "Este pedido não pertence à sua conta." }); return; }
+  if (["cancelado", "cancelada"].includes(order.status)) { res.status(409).json({ error: "order_cancelled", message: "Este pedido foi cancelado." }); return; }
+  if (method === "wallet" && !(await carteiraServicosAtiva())) { res.status(409).json({ error: "wallet_disabled", message: "A Carteira está desativada no momento." }); return; }
+  if (method !== "wallet") {
+    const configs = await db.execute(sql`SELECT enabled FROM empresa_mercado_pago_configs WHERE empresa_id = ${order.empresaId} LIMIT 1`);
+    const partnerConfig = configs.rows[0] as any;
+    if (partnerConfig && !partnerConfig.enabled) { res.status(409).json({ error: "partner_mercado_pago_disabled", message: "Este parceiro não aceita pagamento pelo Mercado Pago." }); return; }
+  }
+
+  const commissionPercent = await empresaCommissionPercent(order.empresaId);
+  const appCents = Math.min(order.amountCents, Math.round(order.amountCents * commissionPercent / 100));
+  const mercadoPagoCents = Math.min(order.amountCents - appCents, Math.round(order.amountCents * taxaMercadoPagoPct(paymentSource, method) / 100));
+  const attempt = randomUUID();
+  const externalReference = `partner-${module}-${referenceId}-${attempt}`;
+  const title = `${PARTNER_LABELS[module]} #${referenceId}`;
+
+  let metadata: Record<string, unknown> = { empresaId: order.empresaId, marketplaceCommissionPercent: commissionPercent, appFeeCents: appCents };
+  let sellerUserId = "";
+  if (method === "pix") {
+    await ensureEmpresaMercadoPagoSchema();
+    const connections = await db.execute(sql`SELECT mercado_pago_user_id FROM empresa_mercado_pago_connections WHERE empresa_id = ${order.empresaId} AND status = 'active' LIMIT 1`);
+    sellerUserId = String((connections.rows[0] as any)?.mercado_pago_user_id || "");
+    if (!sellerUserId) { res.status(409).json({ error: "partner_pix_unavailable", message: "Este parceiro ainda não recebe Pix pelo app. Escolha outra forma de pagamento." }); return; }
+    metadata = { ...metadata, chargeAccount: "parceiro", sellerMercadoPagoUserId: sellerUserId, marketplaceFeeCents: appCents, payerEmail: `cliente-${customerId}@clientes.gotaxi.app` };
+  } else {
+    metadata = { ...metadata, chargeAccount: "gotaxi", mercadoPagoFeeCents: mercadoPagoCents, parceiroCents: order.amountCents - appCents - mercadoPagoCents };
+  }
+  if (method === "card") {
+    if (typeof input.paymentToken !== "string" || input.paymentToken.length < 8 || input.paymentToken.length > 512) { res.status(400).json({ error: "invalid_payment_token" }); return; }
+    const cardRows = await db.execute(sql`SELECT mercado_pago_customer_id, mercado_pago_card_id FROM customer_mercado_pago_cards WHERE customer_id = ${customerId} LIMIT 1`);
+    const card = cardRows.rows[0] as any;
+    if (!card?.mercado_pago_customer_id || !card?.mercado_pago_card_id) { res.status(409).json({ error: "saved_card_required", message: "Cadastre um cartão em Perfil > Pagamento antes de continuar." }); return; }
+    const payerRows = await db.execute(sql`SELECT nome, telefone, criado_em FROM usuarios WHERE id = ${customerId} LIMIT 1`);
+    const payer = payerRows.rows[0] as any;
+    const [firstName, ...lastNames] = String(payer?.nome ?? "").trim().split(/\s+/);
+    const phone = String(payer?.telefone ?? "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+    metadata = {
+      ...metadata,
+      payerEmail: `cliente-${customerId}@clientes.gotaxi.app`,
+      mercadoPagoCustomerId: String(card.mercado_pago_customer_id),
+      mercadoPagoCardId: String(card.mercado_pago_card_id),
+      ...(firstName ? { payerFirstName: firstName.slice(0, 100) } : {}),
+      ...(lastNames.length ? { payerLastName: lastNames.join(" ").slice(0, 100) } : {}),
+      ...(/^\d{10,11}$/.test(phone) ? { payerPhone: phone } : {}),
+      ...(payer?.criado_em ? { payerSince: new Date(payer.criado_em).toISOString() } : {}),
+      ...(input.deviceId ? { deviceId: input.deviceId } : {}),
+      deviceStatus: input.deviceStatus,
+    };
+  } else if (input.paymentToken !== undefined) {
+    res.status(400).json({ error: "payment_token_only_supported_for_card" }); return;
+  }
+
+  // Uma transação por pedido. Recusada ou cancelada pode ser tentada de novo; pendente ou aprovada é reaproveitada.
+  const staged = await db.transaction(async tx => {
+    const previous = await tx.execute(sql`SELECT * FROM payment_transactions WHERE module = ${module} AND reference_id = ${String(referenceId)} FOR UPDATE`);
+    const current = previous.rows[0] as any;
+    if (current && (Number(current.customer_id) !== customerId)) return { conflict: "payment_intent_already_exists" };
+    if (current && !["rejected", "cancelled"].includes(String(current.status))) return { row: current, reuse: true };
+    if (method === "wallet") {
+      await tx.execute(sql`INSERT INTO customer_wallet_accounts (customer_id, balance_cents) VALUES (${customerId}, 0) ON CONFLICT (customer_id) DO NOTHING`);
+      const accounts = await tx.execute(sql`SELECT id, balance_cents FROM customer_wallet_accounts WHERE customer_id = ${customerId} FOR UPDATE`);
+      const account = accounts.rows[0] as any;
+      if (Number(account.balance_cents) < order.amountCents) return { conflict: "insufficient_wallet_balance" };
+    }
+    const status = method === "wallet" ? "approved" : "processing";
+    const saved = current
+      ? await tx.execute(sql`UPDATE payment_transactions SET payment_source = ${paymentSource}, method = ${method}, status = ${status},
+          gross_amount_cents = ${order.amountCents}, platform_fee_cents = ${appCents}, provider_payment_id = NULL, provider_order_id = NULL,
+          external_reference = ${externalReference}, idempotency_key = ${attempt}, encrypted_payment_token = NULL,
+          metadata = ${JSON.stringify(metadata)}::jsonb, updated_at = NOW() WHERE id = ${current.id} RETURNING *`)
+      : await tx.execute(sql`INSERT INTO payment_transactions (empresa_id, customer_id, module, reference_id, payment_source, method, status, gross_amount_cents, platform_fee_cents, external_reference, idempotency_key, metadata)
+          VALUES (${order.empresaId}, ${customerId}, ${module}, ${String(referenceId)}, ${paymentSource}, ${method}, ${status}, ${order.amountCents}, ${appCents}, ${externalReference}, ${attempt}, ${JSON.stringify(metadata)}::jsonb) RETURNING *`);
+    const row = saved.rows[0] as any;
+    if (method === "wallet") {
+      const accounts = await tx.execute(sql`SELECT id, balance_cents FROM customer_wallet_accounts WHERE customer_id = ${customerId} FOR UPDATE`);
+      const account = accounts.rows[0] as any;
+      const balance = Number(account.balance_cents) - order.amountCents;
+      await tx.execute(sql`UPDATE customer_wallet_accounts SET balance_cents = ${balance}, updated_at = NOW() WHERE id = ${account.id}`);
+      await tx.execute(sql`INSERT INTO customer_wallet_ledger
+        (wallet_account_id, customer_id, transaction_id, direction, amount_cents, balance_after_cents, idempotency_key, description)
+        VALUES (${account.id}, ${customerId}, ${row.id}, 'debit', ${order.amountCents}, ${balance}, ${`debit:parceiro:${row.id}:${attempt}`}, ${`Pagamento ${title}`})`);
+    }
+    return { row, reuse: false };
+  });
+  if (staged.conflict === "insufficient_wallet_balance") {
+    res.status(409).json({ error: "insufficient_wallet_balance", message: "Saldo da Carteira insuficiente para este pedido." }); return;
+  }
+  if (staged.conflict) { res.status(409).json({ error: staged.conflict, message: "Já existe um pagamento para este pedido." }); return; }
+  const row = staged.row as any;
+  if (staged.reuse || method === "wallet") {
+    if (method === "wallet") await syncPartnerOrderPayment(Number(row.id));
+    res.status(staged.reuse ? 200 : 201).json(partnerCheckoutResponse(row)); return;
+  }
+
+  const payload: Record<string, unknown> = {
+    transaction_amount: order.amountCents / 100,
+    description: title,
+    external_reference: externalReference,
+    notification_url: `${publicApiBaseUrl()}/api/payments/webhook/mercado-pago`,
+    metadata: { transaction_id: row.id, empresa_id: order.empresaId },
+    additional_info: { items: [{ id: `${module}-${referenceId}`, title, description: `${title} no app GoTaxi`, category_id: "services", quantity: 1, unit_price: order.amountCents / 100 }] },
+  };
+  let token = "";
+  try {
+    if (method === "pix") {
+      token = await empresaSellerAccessToken(order.empresaId, sellerUserId);
+      payload.payment_method_id = "pix";
+      payload.payer = { email: String(metadata.payerEmail) };
+      payload.application_fee = appCents / 100;
+    } else {
+      token = await globalAccessToken();
+      if (!token) throw new Error("mercado_pago_not_configured");
+      payload.token = input.paymentToken;
+      payload.installments = 1;
+      payload.payer = { type: "customer", id: String(metadata.mercadoPagoCustomerId), email: String(metadata.payerEmail) };
+      payload.additional_info = { ...(payload.additional_info as object), payer: antifraudPayer(metadata) };
+    }
+    const payment = await mp("/v1/payments", token, {
+      method: "POST",
+      headers: { "X-Idempotency-Key": attempt, ...(method === "card" && input.deviceId ? { "X-meli-session-id": input.deviceId } : {}) },
+      body: JSON.stringify(payload),
+    });
+    const status = normalizedProviderStatus(String(payment.status));
+    const pix = sanitizedPixData(payment.point_of_interaction?.transaction_data);
+    const failure = status === "rejected" ? { code: "provider_rejected", providerCode: String(payment.status_detail ?? "") } : null;
+    const updated = await db.execute(sql`UPDATE payment_transactions SET provider_payment_id = ${String(payment.id)}, status = ${status},
+      metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ mercadoPagoTransactionId: String(payment.id), ...(pix && status === "pending" ? { pix } : {}), ...(failure ? { paymentFailure: failure } : {}) })}::jsonb,
+      updated_at = NOW() WHERE id = ${row.id} RETURNING *`);
+    if (failure) console.error(`[pagamento ${module} #${referenceId}] ${method} recusado:`, JSON.stringify(failure));
+    await syncPartnerOrderPayment(Number(row.id));
+    res.status(201).json(partnerCheckoutResponse(updated.rows[0], failure ? "O pagamento não foi autorizado. O pedido foi cancelado." : undefined));
+  } catch (error) {
+    const details = mercadoPagoFailure(error);
+    console.error(`[pagamento ${module} #${referenceId}] ${method} falhou:`, JSON.stringify(details));
+    const definitive = !(error instanceof MercadoPagoApiError) || error.status < 500;
+    if (method === "pix" && error instanceof MercadoPagoApiError && (error.status === 401 || error.status === 403)) {
+      await invalidateEmpresaSellerConnection(order.empresaId, error.providerCode || String(error.status));
+    }
+    // Erro 5xx ou de rede é indeterminado: fica em processamento e o webhook confirma pelo external_reference.
+    await db.execute(sql`UPDATE payment_transactions SET status = ${definitive ? "rejected" : "processing"},
+      metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({ paymentFailure: details })}::jsonb,
+      updated_at = NOW() WHERE id = ${row.id} AND status = 'processing'`);
+    if (definitive) await syncPartnerOrderPayment(Number(row.id));
+    res.status(502).json({ error: "mercado_pago_charge_failed", code: details.code,
+      message: definitive ? "O Mercado Pago não aceitou o pagamento. O pedido foi cancelado." : "O Mercado Pago não respondeu. Aguarde alguns minutos antes de tentar de novo." });
+  }
+}
 
 export default router;

@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { ensurePartnerPaymentSchema, registrarPedidoParceiro } from "./payments";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { ensurePushTables } from "../lib/ensurePushTables";
@@ -160,6 +161,7 @@ router.post("/passagens", async (req, res) => {
     `);
 
     const passagemId = (inserted.rows[0] as any)?.id;
+    await registrarPedidoParceiro("passagens", Number(passagemId), req).catch(e => console.error("[cliente/passagens] pagamento pelo app", e));
 
     // Update vagas_ocupadas
     await db.execute(`
@@ -194,13 +196,13 @@ router.post("/passagens", async (req, res) => {
       const receitaRow = await db.execute(`
         SELECT
           COALESCE((SELECT SUM(total) FROM pedidos_pdv
-            WHERE empresa_id = ${empresaId} AND status = 'entregue'
+            WHERE empresa_id = ${empresaId} AND status = 'entregue' AND COALESCE(pagamento_status, '') <> 'pago'
             AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'), 0)
           + COALESCE((SELECT SUM(valor_frete) FROM encomendas
             WHERE empresa_id = ${empresaId} AND status = 'entregue'
             AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'), 0)
           + COALESCE((SELECT SUM(valor) FROM viagens_passagens
-            WHERE empresa_id = ${empresaId} AND status = 'confirmado'
+            WHERE empresa_id = ${empresaId} AND status = 'confirmado' AND COALESCE(pagamento_status, '') <> 'pago'
             AND vendido_em >= '${semanaInicio}' AND vendido_em <= '${semanaFim} 23:59:59'), 0)
           AS receita
       `);
@@ -236,14 +238,19 @@ router.put("/passagens/:id/cancelar", async (req, res) => {
   if (!usuarioId) return;
   try {
     const passagemId = Number(req.params.id);
+    await ensurePartnerPaymentSchema();
 
     const rows = await db.execute(`
-      SELECT id, status, horario_id FROM viagens_passagens
+      SELECT id, status, horario_id, pagamento_status FROM viagens_passagens
       WHERE id = ${passagemId} AND usuario_id = ${usuarioId}
     `);
     const passagem = rows.rows[0] as any;
     if (!passagem) return res.status(404).json({ error: "Passagem não encontrada" });
     if (passagem.status === "cancelado") return res.status(400).json({ error: "Passagem já cancelada" });
+    // Paga pelo app: cancelar aqui não devolve o dinheiro, então o estorno é feito pela empresa.
+    if (passagem.pagamento_status === "pago" || passagem.pagamento_status === "pendente") {
+      return res.status(409).json({ error: "Passagem paga pelo app. Para cancelar e receber o estorno, fale com a empresa." });
+    }
 
     await db.execute(`
       UPDATE viagens_passagens SET status = 'cancelado' WHERE id = ${passagemId}
@@ -276,13 +283,13 @@ router.put("/passagens/:id/cancelar", async (req, res) => {
         const receitaRow = await db.execute(`
           SELECT
             COALESCE((SELECT SUM(total) FROM pedidos_pdv
-              WHERE empresa_id = ${empresaId} AND status = 'entregue'
+              WHERE empresa_id = ${empresaId} AND status = 'entregue' AND COALESCE(pagamento_status, '') <> 'pago'
               AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'), 0)
             + COALESCE((SELECT SUM(valor_frete) FROM encomendas
               WHERE empresa_id = ${empresaId} AND status = 'entregue'
               AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'), 0)
             + COALESCE((SELECT SUM(valor) FROM viagens_passagens
-              WHERE empresa_id = ${empresaId} AND status = 'confirmado'
+              WHERE empresa_id = ${empresaId} AND status = 'confirmado' AND COALESCE(pagamento_status, '') <> 'pago'
               AND vendido_em >= '${semanaInicio}' AND vendido_em <= '${semanaFim} 23:59:59'), 0)
             AS receita
         `);
