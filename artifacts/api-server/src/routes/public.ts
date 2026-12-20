@@ -1,4 +1,5 @@
 import { productImagePublicUrl } from "../lib/uploadImage";
+import { registrarPedidoParceiro } from "./payments";
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
@@ -395,6 +396,7 @@ router.post("/ecommerce/pedido", async (req, res) => {
     if (!pedido) return res.status(500).json({ error: "server_error" });
 
     // Mirror order into pedidos_pdv so the partner PDV can see it in real time
+    let pdvPedidoId: number | null = null;
     try {
       const ALLOWED_PAG = ["pix", "dinheiro", "credito", "debito", "vr", "sodexo"];
       const fp = forma_pagamento && ALLOWED_PAG.includes(String(forma_pagamento))
@@ -414,6 +416,8 @@ router.post("/ecommerce/pedido", async (req, res) => {
           observacoes: observacoesEnvio,
         } : {}),
       }).returning();
+      pdvPedidoId = pdvPedido.id;
+      await registrarPedidoParceiro("ecommerce", pdvPedido.id, req);
       const itensSalvos: any[] = [];
       for (const i of itens) {
         const qtd = Number(i.quantidade ?? 1);
@@ -445,6 +449,7 @@ router.post("/ecommerce/pedido", async (req, res) => {
       id: pedido.id,
       status: pedido.status,
       total: Number(total) || 0,
+      pdv_pedido_id: pdvPedidoId,
       ...(envioCorreios ? { frete: envioCorreios.opcao } : {}),
     });
   } catch (err) {
@@ -543,6 +548,7 @@ router.post("/servicos/agendar", async (req, res) => {
     `);
     const agendamento = (row.rows as any[])[0];
     if (!agendamento) return res.status(500).json({ error: "server_error" });
+    await registrarPedidoParceiro("servicos", Number(agendamento.id), req).catch(e => console.error("[servicos/agendar] cliente do pedido", e));
 
     return res.status(201).json({ id: agendamento.id, status: agendamento.status });
   } catch (err) {

@@ -30,6 +30,7 @@ const TIPO_LABELS: Record<string, string> = {
   motorista:  "🚗 Motoristas (Viagens)",
   delivery:   "🍔 Delivery",
   entregador: "📦 Entregadores",
+  parceiro:   "🏪 Parceiro",
 };
 
 const MODULOS_REPASSE: { id: string; label: string; pro?: string; empresa?: string[] }[] = [
@@ -438,6 +439,8 @@ type RepasseManualPago = {
 };
 
 const centavos = (c: number | string) => fmtBRL(Number(c || 0) / 100);
+const SERVICO_LABELS: Record<string, string> = { motorista: "Corrida", entrega: "Entrega", food: "Pedido", ecommerce: "Pedido", servicos: "Agendamento", passagens: "Passagem" };
+const MODULO_PARCEIRO: Record<string, string> = { food: "food", ecommerce: "ecommerce", servicos: "servicos", tur: "passagens" };
 const formaPagamento = (i: RepasseManualItem) => i.payment_source === "wallet" ? "Carteira" : "Cartão";
 
 function ItensManual({ itens }: { itens: RepasseManualItem[] }) {
@@ -458,7 +461,7 @@ function ItensManual({ itens }: { itens: RepasseManualItem[] }) {
         {itens.map(i => (
           <tr key={i.id}>
             <td className="px-3 py-2 text-foreground/70">{new Date(i.updated_at).toLocaleString("pt-BR")}</td>
-            <td className="px-3 py-2 text-foreground/70">{i.module === "entrega" ? "Entrega" : "Corrida"} #{i.reference_id}</td>
+            <td className="px-3 py-2 text-foreground/70">{SERVICO_LABELS[i.module] || "Corrida"} #{i.reference_id}</td>
             <td className="px-3 py-2 text-foreground/70">{formaPagamento(i)}</td>
             <td className="px-3 py-2 text-right text-foreground/70">{centavos(i.gross_amount_cents)}</td>
             <td className="px-3 py-2 text-right text-foreground/70">{centavos(i.app_cents)}</td>
@@ -476,23 +479,25 @@ function moduloItem(tipoProfissional: string | undefined, i: RepasseManualItem) 
   return tipoProfissional === "delivery" ? "delivery" : "entrega";
 }
 
-function TabelaManual({ token, modulo }: { token: string | null; modulo: string }) {
+function TabelaManual({ token, modulo, parceiros = false }: { token: string | null; modulo: string; parceiros?: boolean }) {
   const [todosPendentes, setPendentes] = useState<RepasseManualPendente[]>([]);
   const [todosPagos, setPagos] = useState<RepasseManualPago[]>([]);
+  const rota = parceiros ? "repasses/manual-parceiros" : "repasses/manual";
+  const doModulo = (tipo: string | undefined, i: RepasseManualItem) => parceiros ? i.module === MODULO_PARCEIRO[modulo] : moduloItem(tipo, i) === modulo;
   const pendentes = todosPendentes
     .map(p => {
-      const itens = p.itens.filter(i => moduloItem(p.tipo_profissional, i) === modulo);
+      const itens = p.itens.filter(i => doModulo(p.tipo_profissional, i));
       return { ...p, itens, total_cents: itens.reduce((s, i) => s + Number(i.profissional_cents), 0) };
     })
     .filter(p => p.itens.length);
-  const pagos = todosPagos.filter(r => r.itens.some(i => moduloItem(r.tipo_profissional, i) === modulo));
+  const pagos = todosPagos.filter(r => r.itens.some(i => doModulo(r.tipo_profissional, i)));
   const [loading, setLoading] = useState(true);
   const [aberto, setAberto] = useState<string | null>(null);
   const [atualizando, setAtualizando] = useState<number | null>(null);
 
   const fetch_ = async () => {
     setLoading(true);
-    const r = await fetch(`${API}/repasses/manual`, { headers: authHeaders(token) });
+    const r = await fetch(`${API}/${rota}`, { headers: authHeaders(token) });
     const d = await r.json().catch(() => ({}));
     setPendentes(Array.isArray(d.pendentes) ? d.pendentes : []);
     setPagos(Array.isArray(d.pagos) ? d.pagos : []);
@@ -504,7 +509,7 @@ function TabelaManual({ token, modulo }: { token: string | null; modulo: string 
     const observacao = prompt(`Confirmar repasse de ${centavos(p.total_cents)} para ${p.nome}?\nPix: ${p.pix_chave || "não cadastrado"}\n\nObservação (opcional):`, "");
     if (observacao === null) return;
     setAtualizando(p.id);
-    const r = await fetch(`${API}/repasses/manual/${p.id}/pagar`, {
+    const r = await fetch(`${API}/${rota}/${p.id}/pagar`, {
       method: "POST",
       headers: { ...authHeaders(token), "Content-Type": "application/json" },
       body: JSON.stringify({ transactionIds: p.itens.map(i => i.id), observacao }),
@@ -528,12 +533,14 @@ function TabelaManual({ token, modulo }: { token: string | null; modulo: string 
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
         Pagamentos com cartão salvo ou Carteira entram na conta Mercado Pago da GoTaxi.
-        O valor do profissional (92% no cartão, 96% na Carteira) precisa ser repassado manualmente.
+        {parceiros
+          ? "O valor do parceiro (total menos a comissão da GoTaxi e a taxa do Mercado Pago) precisa ser repassado manualmente. Pix pelo app cai direto na conta do parceiro e não aparece aqui."
+          : "O valor do profissional (92% no cartão, 96% na Carteira) precisa ser repassado manualmente."}
       </p>
       <div className="grid grid-cols-2 gap-4">
         <div className="bg-card border border-yellow-500/20 rounded-xl p-4">
           <p className="text-xl font-bold text-yellow-400">{centavos(totalPendente)}</p>
-          <p className="text-xs text-muted-foreground mt-1">a repassar para {pendentes.length} profissionais</p>
+          <p className="text-xs text-muted-foreground mt-1">a repassar para {pendentes.length} {parceiros ? "parceiros" : "profissionais"}</p>
         </div>
         <div className="bg-card border border-green-500/20 rounded-xl p-4">
           <p className="text-xl font-bold text-green-400">{centavos(totalPago)}</p>
@@ -630,11 +637,7 @@ export function RepassesPagar() {
         </p>
       </div>
       <AbasModulos abas={MODULOS_REPASSE.filter(m => m.id !== "empresas")} atual={aba} onChange={setAba} />
-      {modulo.pro ? <TabelaManual token={token} modulo={modulo.id} /> : (
-        <div className="bg-card border border-border rounded-xl p-6 text-sm text-muted-foreground">
-          {modulo.label}: este módulo ainda não recebe pagamento por Cartão ou Carteira na conta da GoTaxi, então não há valores a repassar.
-        </div>
-      )}
+      <TabelaManual key={modulo.id} token={token} modulo={modulo.id} parceiros={!modulo.pro} />
     </div>
   );
 }

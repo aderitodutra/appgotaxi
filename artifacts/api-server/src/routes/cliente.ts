@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { registrarPedidoParceiro } from "./payments";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { ensurePushTables } from "../lib/ensurePushTables";
@@ -160,6 +161,7 @@ router.post("/passagens", async (req, res) => {
     `);
 
     const passagemId = (inserted.rows[0] as any)?.id;
+    await registrarPedidoParceiro("passagens", Number(passagemId), req).catch(e => console.error("[cliente/passagens] pagamento pelo app", e));
 
     // Update vagas_ocupadas
     await db.execute(`

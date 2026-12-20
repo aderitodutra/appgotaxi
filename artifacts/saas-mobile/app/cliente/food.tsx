@@ -13,7 +13,8 @@ import { useAuthGate } from "@/components/AuthGate";
 import { useCustomerAuth } from "@/context/CustomerAuthContext";
 import SegmentoBottomNav, { SEGMENTO_NAV_HEIGHT } from "@/components/SegmentoBottomNav";
 import PaymentSelector from "@/components/PaymentSelector";
-import { getWallet, checkoutPayment } from "@/api/payments";
+import { getWallet } from "@/api/payments";
+import { useAppPayment } from "@/components/useAppPayment";
 import * as Linking from "expo-linking";
 
 const FP_LABELS: Record<string, { label: string; icon: string; color: string }> = {
@@ -100,6 +101,7 @@ export default function ClienteFood() {
   const colors = isDark ? Colors.dark : Colors.light;
   const { requireAuth } = useAuthGate("/cliente/food");
   const { customer } = useCustomerAuth();
+  const appPay = useAppPayment(customer?.token);
   const fp = customer?.formaPagamento ? FP_LABELS[customer.formaPagamento] : null;
 
   const topPadding = insets.top + (Platform.OS === "web" ? 67 : 0);
@@ -405,6 +407,14 @@ export default function ClienteFood() {
         preco_promocional: c.precoUnitario < Number(c.produto.preco) ? c.precoUnitario : null,
       }));
 
+      const appMethod = paymentSource === "mercado_pago" ? formaEscolhida : null;
+      let appPaymentToken: string | undefined;
+      if (appMethod) {
+        const preparo = await appPay.prepare(appMethod, totalPedido, walletBalance);
+        if (!preparo.ok) return;
+        appPaymentToken = preparo.paymentToken;
+      }
+
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (customer?.token) headers["Authorization"] = `Bearer ${customer.token}`;
 
@@ -416,6 +426,7 @@ export default function ClienteFood() {
           itens,
           total: totalPedido,
           forma_pagamento: formaEscolhida,
+          payment_source: appMethod ? (appMethod === "carteira" ? "wallet" : "mercado_pago") : "direto",
           cliente_nome: customer?.nome ?? "Cliente App",
           cliente_whatsapp: customer?.whatsapp ?? "",
           cliente_endereco: enderecoFinal || (customer as any)?.endereco || "",
@@ -431,22 +442,10 @@ export default function ClienteFood() {
       }
       const resData = await r.json().catch(() => ({}));
       
-      if (paymentSource === "mercado_pago") {
-        try {
-          const checkout = await checkoutPayment(customer?.token || "", {
-            module: "food",
-            referenceId: resData.id,
-            paymentSource: "mercado_pago",
-            mercadoPagoMethod: formaEscolhida as any
-          });
-          if (checkout.sandboxInitPoint) {
-            Linking.openURL(checkout.sandboxInitPoint);
-          } else if (checkout.initPoint) {
-            Linking.openURL(checkout.initPoint);
-          }
-        } catch (e: any) {
-          Alert.alert("Aviso", "Pedido criado, mas houve falha ao iniciar o Mercado Pago.");
-        }
+      if (appMethod) {
+        const resultado = await appPay.pay("food", resData.id, appMethod, appPaymentToken);
+        if (resultado === "rejeitado") return;
+        if (appMethod === "carteira") setWalletBalance(prev => Math.max(0, prev - Math.round(totalPedido * 100)));
       }
 
       setPedidoId(resData.id ?? null);
@@ -454,11 +453,11 @@ export default function ClienteFood() {
         setCreditoDisponivel(prev => Math.max(0, prev - totalPedido));
       }
       // Captura forma e parceiro ANTES do setPedidoFeito para evitar race condition
-      pedidoFormaPagamentoRef.current = formaEscolhida;
+      pedidoFormaPagamentoRef.current = appMethod ? "mercado_pago" : formaEscolhida;
       pedidoParceiroIdRef.current = parceiroSel?.id ?? null;
       setPedidoFeito(true);
       setCarrinho([]);
-      if (formaEscolhida !== "pix") {
+      if (formaEscolhida !== "pix" || appMethod) {
         setTimeout(() => {
           setPedidoFeito(false);
           setParceiroSel(null);
@@ -867,6 +866,7 @@ export default function ClienteFood() {
 
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
+        {appPay.element}
         {/* Header */}
         <View style={[styles.header, { paddingTop: topPadding + 16, backgroundColor: accentColor }]}>
           <Pressable onPress={() => { setParceiroSel(null); setCardapio(null); setCarrinho([]); setShowCarrinho(false); }} style={styles.backBtn}>
@@ -1052,6 +1052,7 @@ export default function ClienteFood() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {appPay.element}
       <View style={[styles.header, { paddingTop: topPadding + 16, backgroundColor: MOD_COLOR }]}>
         <Pressable onPress={() => router.back()} style={styles.backBtn}>
           <Feather name="arrow-left" size={22} color="#fff" />
