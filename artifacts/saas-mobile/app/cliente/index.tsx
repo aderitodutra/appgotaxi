@@ -346,7 +346,7 @@ export default function ClienteHome() {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status === "granted") {
-          const loc = (await Location.getLastKnownPositionAsync()) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+          const loc = (await Location.getLastKnownPositionAsync({ maxAge: 10 * 60 * 1000 })) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
           if (loc) query = `?lat=${loc.coords.latitude}&lng=${loc.coords.longitude}`;
         }
       } catch {}
