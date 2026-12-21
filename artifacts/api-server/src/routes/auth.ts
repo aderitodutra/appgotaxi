@@ -97,7 +97,8 @@ router.patch("/cliente-perfil", async (req, res) => {
     }
 
     const drizzleUpdates: Record<string, string | null> = {};
-    if (nome?.trim()) {
+    const [atual] = await db.select({ nome: usuariosTable.nome }).from(usuariosTable).where(eq(usuariosTable.id, userId)).limit(1);
+    if (nome?.trim() && nome.trim() !== atual?.nome) {
       const nomeLimpo = nomeClienteValido(nome);
       if (!nomeLimpo) return res.status(400).json({ error: "bad_request", message: MSG_NOME_INVALIDO });
       drizzleUpdates.nome = nomeLimpo;
