@@ -19,6 +19,7 @@ import Colors from "@/constants/colors";
 import ClienteBottomNav from "@/components/ClienteBottomNav";
 import { useCustomerAuth } from "@/context/CustomerAuthContext";
 import { useLocalSearchParams } from "expo-router";
+import * as Location from "expo-location";
 const API_BASE = process.env.EXPO_PUBLIC_DOMAIN ? `https://${process.env.EXPO_PUBLIC_DOMAIN}/api` : "/api";
 
 const { width } = Dimensions.get("window");
@@ -339,10 +340,22 @@ export default function ClienteHome() {
       .then(d => Array.isArray(d) ? setPromocoes(d.slice(0, 10)) : null)
       .catch(() => {});
 
-    fetch(`${API_BASE}/public/parceiros`)
-      .then(r => r.json())
-      .then(d => Array.isArray(d) ? setDestaques(d.filter((e: EmpresaDestaque) => e.destaque)) : null)
-      .catch(() => {});
+    let ativo = true;
+    (async () => {
+      let query = "";
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === "granted") {
+          const loc = (await Location.getLastKnownPositionAsync()) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+          if (loc) query = `?lat=${loc.coords.latitude}&lng=${loc.coords.longitude}`;
+        }
+      } catch {}
+      fetch(`${API_BASE}/public/parceiros${query}`)
+        .then(r => r.json())
+        .then(d => { if (ativo && Array.isArray(d)) setDestaques(d.filter((e: EmpresaDestaque) => e.destaque)); })
+        .catch(() => {});
+    })();
+    return () => { ativo = false; };
   }, [empresaId]);
 
   const initials = customer?.nome

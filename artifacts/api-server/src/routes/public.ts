@@ -557,6 +557,13 @@ router.post("/servicos/agendar", async (req, res) => {
   }
 });
 
+function distanciaKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLng = (lng2 - lng1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 // ── GET /api/public/parceiros ──────────────────────────────────────────────
 // Returns all active partner companies (for mobile customer home)
 router.get("/parceiros", async (req, res) => {
@@ -573,14 +580,29 @@ router.get("/parceiros", async (req, res) => {
           (SELECT c.nome FROM categorias_pdv c WHERE c.empresa_id = e.id ORDER BY c.ordem LIMIT 1),
           'Parceiro'
         ) as categoria_pdv,
-        COUNT(DISTINCT p.id) as total_produtos
+        COUNT(DISTINCT p.id) as total_produtos,
+        r.lat_loja,
+        r.lng_loja,
+        r.raio_visibilidade_km
       FROM empresas e
       LEFT JOIN produtos_pdv p ON p.empresa_id = e.id AND p.ativo = true
+      LEFT JOIN restaurantes r ON r.empresa_id = e.id
       WHERE e.ativo = true
-      GROUP BY e.id, e.nome, e.cor_primaria, e.destaque, e.ecommerce_categoria
+      GROUP BY e.id, e.nome, e.cor_primaria, e.destaque, e.ecommerce_categoria, r.lat_loja, r.lng_loja, r.raio_visibilidade_km
       ORDER BY e.destaque DESC, e.nome
     `);
-    return res.json((rows.rows as any[]).map((r: any) => {
+    let parceiros = rows.rows as any[];
+    // Com a localização do cliente, mostra só parceiros cuja Área de Visibilidade (PDV → Configurações) cobre o cliente.
+    const userLat = Number(req.query.lat);
+    const userLng = Number(req.query.lng);
+    if (req.query.lat != null && req.query.lng != null && Number.isFinite(userLat) && Number.isFinite(userLng)) {
+      parceiros = parceiros.filter((r: any) => {
+        if (r.lat_loja == null || r.lng_loja == null) return false;
+        const raio = Number(r.raio_visibilidade_km) || 50;
+        return distanciaKm(userLat, userLng, Number(r.lat_loja), Number(r.lng_loja)) <= raio;
+      });
+    }
+    return res.json(parceiros.map((r: any) => {
       let modulos: string[] = [];
       try {
         const raw = r.modulos_ativos_text ? JSON.parse(r.modulos_ativos_text) : [];
