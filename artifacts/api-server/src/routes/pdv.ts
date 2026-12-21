@@ -1185,7 +1185,7 @@ router.post("/config-area/geocode", async (req, res) => {
     if (!response.ok) return res.status(502).json({ error: "Google Maps não respondeu. Tente novamente." });
     const result = await response.json() as {
       status: string;
-      results?: { formatted_address: string; partial_match?: boolean; geometry?: { location?: { lat: number; lng: number }; location_type?: string } }[];
+      results?: { formatted_address: string; types?: string[]; partial_match?: boolean; geometry?: { location?: { lat: number; lng: number }; location_type?: string } }[];
     };
     if (result.status === "ZERO_RESULTS") {
       return res.status(404).json({ error: "Endereço não encontrado. Informe rua, número, cidade e estado." });
@@ -1196,8 +1196,11 @@ router.post("/config-area/geocode", async (req, res) => {
     if (!result.results?.length) return res.status(404).json({ error: "Endereço não encontrado." });
     const match = result.results[0];
     const location = match.geometry?.location;
-    if (match.partial_match || !location || !Number.isFinite(location.lat) || !Number.isFinite(location.lng) ||
-        !["ROOFTOP", "RANGE_INTERPOLATED"].includes(match.geometry?.location_type ?? "")) {
+    // Ruas novas costumam vir sem o número exato (GEOMETRIC_CENTER da rua); isso basta
+    // para o raio em km. Só recusa resultados no nível de bairro/cidade (APPROXIMATE).
+    const streetLevel = (match.types ?? []).some((t) => ["street_address", "premise", "subpremise", "route"].includes(t));
+    if (!location || !Number.isFinite(location.lat) || !Number.isFinite(location.lng) ||
+        !streetLevel || match.geometry?.location_type === "APPROXIMATE") {
       return res.status(422).json({ error: "Endereço incompleto ou ambíguo. Informe rua, número, cidade e estado." });
     }
     return res.json({ lat: location.lat, lng: location.lng, address: match.formatted_address });
