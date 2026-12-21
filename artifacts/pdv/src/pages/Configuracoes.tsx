@@ -68,6 +68,7 @@ function FotoDestaqueBlock({ token }: { token: string | null }) {
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const auth = { Authorization: `Bearer ${token}` };
+  const SESSAO_EXPIRADA = "Sua sessão expirou. Clique em Sair da conta e entre novamente.";
 
   useEffect(() => {
     if (!token) return;
@@ -84,6 +85,7 @@ function FotoDestaqueBlock({ token }: { token: string | null }) {
       fd.append("foto", blob, "destaque.jpg");
       const r = await fetch("/api/pdv/foto-destaque", { method: "POST", headers: auth, body: fd });
       const d = await r.json().catch(() => ({}));
+      if (r.status === 401) throw new Error(SESSAO_EXPIRADA);
       if (!r.ok) throw new Error(d.message || "Não foi possível enviar a foto.");
       setFoto(d.foto);
     } catch (e: any) {
@@ -93,9 +95,11 @@ function FotoDestaqueBlock({ token }: { token: string | null }) {
   };
 
   const remover = async () => {
+    setErro(null);
     setEnviando(true);
     const r = await fetch("/api/pdv/foto-destaque", { method: "DELETE", headers: auth }).catch(() => null);
     if (r?.ok) setFoto(null);
+    else setErro(r?.status === 401 ? SESSAO_EXPIRADA : "Não foi possível remover a foto.");
     setEnviando(false);
   };
 
