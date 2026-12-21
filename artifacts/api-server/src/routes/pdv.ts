@@ -5,7 +5,7 @@ import { eq, desc, and, sql } from "drizzle-orm";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
-import { uploadImageToGCS, productImagePublicUrl } from "../lib/uploadImage";
+import { uploadImageToGCS, productImagePublicUrl, apiImagePublicUrl } from "../lib/uploadImage";
 import { sendFcmNotification } from "./motorista-app";
 import { decodeClienteTokenFromReq, gerarComissaoCliente } from "../lib/comissaoAfiliado";
 import { createPdvToken, verifyPdvFinancialToken } from "../lib/pdvFinancialAuth";
@@ -785,6 +785,40 @@ router.post("/produtos/:id/imagem", productImageUpload.single("imagem"), async (
     const imageUrl = productImagePublicUrl(await uploadImageToGCS(file.buffer, file.originalname, "produtos"));
     await db.execute(`UPDATE produtos_pdv SET imagem = '${imageUrl}' WHERE id = ${Number(req.params.id)} AND empresa_id = ${empresaId}`);
     return res.json({ imagem: imageUrl });
+  } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
+});
+
+// ── Foto do card em "Empresas em Destaque" no app do cliente (o PDV envia 250×250) ──
+const FOTO_DESTAQUE_MAX_BYTES = 300 * 1024;
+
+router.get("/foto-destaque", async (req, res) => {
+  try {
+    const empresaId = getEmpresaId(req);
+    if (!empresaId) return res.status(401).json({ error: "unauthorized" });
+    const rows = await db.execute(sql`SELECT foto_destaque FROM empresas WHERE id = ${empresaId} LIMIT 1`);
+    return res.json({ foto: apiImagePublicUrl((rows.rows[0] as any)?.foto_destaque ?? null) });
+  } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
+});
+
+router.post("/foto-destaque", productImageUpload.single("foto"), async (req, res) => {
+  try {
+    const empresaId = getEmpresaId(req);
+    if (!empresaId) return res.status(401).json({ error: "unauthorized" });
+    const file = (req as any).file;
+    if (!file) return res.status(400).json({ error: "no_file", message: "Envie uma imagem JPG, PNG ou WEBP." });
+    if (file.size > FOTO_DESTAQUE_MAX_BYTES) return res.status(413).json({ error: "too_large", message: "Imagem muito grande. Use 250 × 250." });
+    const foto = await uploadImageToGCS(file.buffer, file.originalname, "destaque");
+    await db.execute(sql`UPDATE empresas SET foto_destaque = ${foto} WHERE id = ${empresaId}`);
+    return res.json({ foto: apiImagePublicUrl(foto) });
+  } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
+});
+
+router.delete("/foto-destaque", async (req, res) => {
+  try {
+    const empresaId = getEmpresaId(req);
+    if (!empresaId) return res.status(401).json({ error: "unauthorized" });
+    await db.execute(sql`UPDATE empresas SET foto_destaque = NULL WHERE id = ${empresaId}`);
+    return res.json({ ok: true });
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
 

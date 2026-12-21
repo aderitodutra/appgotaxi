@@ -21,6 +21,12 @@ export function productImagePublicUrl(image: string | null | undefined): string 
   return `${base}${image}`;
 }
 
+export function apiImagePublicUrl(image: string | null | undefined): string | null {
+  if (!image || !image.startsWith("/api/uploads/") && !image.startsWith("/api/images/")) return image ?? null;
+  const base = (process.env.PUBLIC_API_BASE_URL || "https://api.gotaxi.com.br").replace(/\/$/, "");
+  return /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(base) ? `${base}${image}` : image;
+}
+
 async function uploadImageLocally(
   buffer: Buffer,
   originalName: string,

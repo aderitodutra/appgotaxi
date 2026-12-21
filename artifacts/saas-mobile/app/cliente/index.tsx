@@ -10,6 +10,7 @@ import {
   Dimensions,
   Animated,
   TouchableOpacity,
+  Image,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -84,6 +85,7 @@ interface EmpresaDestaque {
   cor: string;
   modulos: string[];
   destaque: boolean;
+  foto?: string | null;
   categoria: string;
   total_produtos: number;
 }
@@ -307,10 +309,14 @@ function EmpresaCard({ empresa }: { empresa: EmpresaDestaque }) {
   return (
     <Pressable onPress={handlePress} onPressIn={onPressIn} onPressOut={onPressOut} style={{ flex: 1 }}>
       <Animated.View style={{ transform: [{ scale }] }}>
-        <View style={[styles.empresaImagem, { backgroundColor: bgColor, aspectRatio: 1 }]}>
-          <View style={[styles.empresaIconCircle, { backgroundColor: empresa.cor }]}>
-            <Feather name={(iconInfo?.icon ?? "star") as any} size={22} color="#fff" />
-          </View>
+        <View style={[styles.empresaImagem, { backgroundColor: bgColor, aspectRatio: 1, overflow: "hidden" }]}>
+          {empresa.foto ? (
+            <Image source={{ uri: empresa.foto }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+          ) : (
+            <View style={[styles.empresaIconCircle, { backgroundColor: empresa.cor }]}>
+              <Feather name={(iconInfo?.icon ?? "star") as any} size={22} color="#fff" />
+            </View>
+          )}
           <View style={[styles.starBadge, { backgroundColor: empresa.cor }]}>
             <Feather name="star" size={9} color="#fff" />
           </View>
