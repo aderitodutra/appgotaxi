@@ -809,10 +809,22 @@ router.post("/excluir-conta", async (req: Request, res: Response) => {
     const motorista = rows.rows[0] as any;
     if (!motorista) return res.status(404).json({ error: "not_found", message: "Cadastro não encontrado" });
     if (String(motorista.senha_pin) !== String(pin)) return res.status(401).json({ error: "pin_incorreto", message: "PIN incorreto" });
+    await ensureExtraDocColumns();
+    const ativas = await db.execute(sql`
+      SELECT 1 FROM corridas_solicitadas
+      WHERE motorista_id = ${motoristaId} AND status IN ('aceita', 'em_andamento', 'finalizando_pagamento')
+      UNION ALL
+      SELECT 1 FROM pedidos_pdv WHERE boy_id = ${motoristaId} AND status NOT IN ('entregue', 'cancelado')
+      LIMIT 1
+    `);
+    if (ativas.rows.length > 0) {
+      return res.status(409).json({ error: "trabalho_em_andamento", message: "Conclua a corrida ou a entrega em andamento antes de excluir a conta." });
+    }
     await db.execute(sql`
       UPDATE motoristas_app SET
         nome = 'Conta excluída', telefone = ${`excluido-${motoristaId}`},
-        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false
+        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false,
+        doc_cnh = NULL, doc_veiculo = NULL, doc_selfie = NULL, doc_antecedentes = NULL, doc_rg = NULL
       WHERE id = ${motoristaId}
     `);
     await db.execute(sql`UPDATE motoristas_app SET fcm_token = NULL WHERE id = ${motoristaId}`).catch(() => {});
