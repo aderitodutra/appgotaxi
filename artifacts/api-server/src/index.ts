@@ -203,6 +203,7 @@ async function runStartupMigrations() {
     `UPDATE usuarios SET codigo_referral = UPPER(LEFT(REGEXP_REPLACE(nome, '[^A-Za-z0-9]', '', 'g'), 4)) || LPAD(id::text, 4, '0') WHERE codigo_referral IS NULL`,
 
     `ALTER TABLE empresas ADD COLUMN IF NOT EXISTS indicado_por VARCHAR(20)`,
+    `ALTER TABLE empresas ADD COLUMN IF NOT EXISTS foto_destaque TEXT`,
     `ALTER TABLE empresas ADD COLUMN IF NOT EXISTS numero_conta_mercado_pago VARCHAR(100)`,
     `ALTER TABLE empresas ADD COLUMN IF NOT EXISTS banco_nome VARCHAR(120)`,
     `ALTER TABLE empresas ADD COLUMN IF NOT EXISTS banco_agencia VARCHAR(30)`,

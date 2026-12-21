@@ -1,4 +1,4 @@
-import { productImagePublicUrl } from "../lib/uploadImage";
+import { productImagePublicUrl, apiImagePublicUrl } from "../lib/uploadImage";
 import { registrarPedidoParceiro } from "./payments";
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
@@ -575,6 +575,7 @@ router.get("/parceiros", async (req, res) => {
         e.cor_primaria as cor,
         e.modulos_ativos::text as modulos_ativos_text,
         e.destaque,
+        e.foto_destaque,
         e.ecommerce_categoria as categoria,
         COALESCE(
           (SELECT c.nome FROM categorias_pdv c WHERE c.empresa_id = e.id ORDER BY c.ordem LIMIT 1),
@@ -588,7 +589,7 @@ router.get("/parceiros", async (req, res) => {
       LEFT JOIN produtos_pdv p ON p.empresa_id = e.id AND p.ativo = true
       LEFT JOIN restaurantes r ON r.empresa_id = e.id
       WHERE e.ativo = true
-      GROUP BY e.id, e.nome, e.cor_primaria, e.destaque, e.ecommerce_categoria, r.lat_loja, r.lng_loja, r.raio_visibilidade_km
+      GROUP BY e.id, e.nome, e.cor_primaria, e.destaque, e.foto_destaque, e.ecommerce_categoria, r.lat_loja, r.lng_loja, r.raio_visibilidade_km
       ORDER BY e.destaque DESC, e.nome
     `);
     let parceiros = rows.rows as any[];
@@ -615,6 +616,7 @@ router.get("/parceiros", async (req, res) => {
         cor: r.cor ?? "#22C55E",
         modulos,
         destaque: r.destaque === true,
+        foto: apiImagePublicUrl(r.foto_destaque),
         categoria: r.categoria ?? r.categoria_pdv ?? "Parceiro",
         total_produtos: Number(r.total_produtos ?? 0),
       };

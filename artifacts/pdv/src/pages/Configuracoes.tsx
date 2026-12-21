@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Store, MapPin, Truck, CreditCard, Save, CheckCircle2, AlertCircle, Loader2, Globe, Navigation, Zap, Copy, UtensilsCrossed, Wallet, Ticket, Tag, Lock } from "lucide-react";
+import { Store, MapPin, Truck, CreditCard, Save, CheckCircle2, AlertCircle, Loader2, Globe, Navigation, Zap, Copy, UtensilsCrossed, Wallet, Ticket, Tag, Lock, ImageIcon } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,93 @@ const PAYMENT_METHODS = [
   { key: "vr",       label: "Vale Refeição / VR",   icon: Ticket,     color: "text-orange-500" },
   { key: "sodexo",   label: "Sodexo / Alelo",       icon: Tag,        color: "text-rose-500" },
 ];
+
+const FOTO_DESTAQUE_PX = 250;
+
+function redimensionarFotoDestaque(file: File): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const lado = Math.min(img.width, img.height);
+      const canvas = document.createElement("canvas");
+      canvas.width = FOTO_DESTAQUE_PX;
+      canvas.height = FOTO_DESTAQUE_PX;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) { URL.revokeObjectURL(url); reject(new Error("canvas")); return; }
+      ctx.drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, FOTO_DESTAQUE_PX, FOTO_DESTAQUE_PX);
+      URL.revokeObjectURL(url);
+      canvas.toBlob(b => b ? resolve(b) : reject(new Error("blob")), "image/jpeg", 0.85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("imagem")); };
+    img.src = url;
+  });
+}
+
+function FotoDestaqueBlock({ token }: { token: string | null }) {
+  const [foto, setFoto] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const auth = { Authorization: `Bearer ${token}` };
+
+  useEffect(() => {
+    if (!token) return;
+    fetch("/api/pdv/foto-destaque", { headers: auth }).then(r => r.ok ? r.json() : null).then(d => setFoto(d?.foto ?? null)).catch(() => {});
+  }, [token]);
+
+  const enviar = async (file: File | undefined) => {
+    if (!file) return;
+    setErro(null);
+    setEnviando(true);
+    try {
+      const blob = await redimensionarFotoDestaque(file);
+      const fd = new FormData();
+      fd.append("foto", blob, "destaque.jpg");
+      const r = await fetch("/api/pdv/foto-destaque", { method: "POST", headers: auth, body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.message || "Não foi possível enviar a foto.");
+      setFoto(d.foto);
+    } catch (e: any) {
+      setErro(e?.message === "imagem" ? "Arquivo de imagem inválido." : e?.message || "Não foi possível enviar a foto.");
+    }
+    setEnviando(false);
+  };
+
+  const remover = async () => {
+    setEnviando(true);
+    const r = await fetch("/api/pdv/foto-destaque", { method: "DELETE", headers: auth }).catch(() => null);
+    if (r?.ok) setFoto(null);
+    setEnviando(false);
+  };
+
+  return (
+    <SettingBlock
+      title="Foto do Destaque"
+      description="Aparece no card da sua loja em Empresas em Destaque, no app do cliente. A imagem é cortada e reduzida para 250 × 250."
+      icon={ImageIcon}
+    >
+      <div className="flex items-center gap-5">
+        <div className="w-[125px] h-[125px] rounded-2xl bg-muted/40 border border-border overflow-hidden flex items-center justify-center shrink-0">
+          {foto ? <img src={foto} alt="Foto do destaque" className="w-full h-full object-cover" /> : <ImageIcon className="w-8 h-8 text-muted-foreground" />}
+        </div>
+        <div className="space-y-2">
+          <label className="inline-flex">
+            <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={enviando}
+              onChange={e => { enviar(e.target.files?.[0]); e.target.value = ""; }} />
+            <span className="cursor-pointer inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
+              {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageIcon className="w-4 h-4" />}
+              {foto ? "Trocar foto" : "Enviar foto"}
+            </span>
+          </label>
+          {foto && !enviando && (
+            <button type="button" onClick={remover} className="block text-sm text-destructive hover:underline">Remover foto</button>
+          )}
+          {erro && <p className="text-sm text-destructive">{erro}</p>}
+        </div>
+      </div>
+    </SettingBlock>
+  );
+}
 
 function SettingBlock({ title, description, icon: Icon, children }: { title: string, description: string, icon: React.ElementType, children: React.ReactNode }) {
   return (
@@ -485,6 +572,8 @@ export default function Configuracoes() {
         <h1 className="text-3xl font-bold tracking-tight text-foreground">Configurações</h1>
         <p className="text-muted-foreground mt-2">Gerencie o perfil da loja, horários e preferências da sua conta.</p>
       </div>
+
+      <FotoDestaqueBlock token={token} />
 
       <SettingBlock 
         title="Perfil da Loja" 
