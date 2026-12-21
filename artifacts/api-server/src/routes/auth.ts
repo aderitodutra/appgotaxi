@@ -233,7 +233,7 @@ const MSG_NOME_INVALIDO = "Informe seu nome e sobrenome reais, só com letras.";
 
 function nomeClienteValido(nome: unknown): string | null {
   if (typeof nome !== "string") return null;
-  const limpo = nome.trim().replace(/\s+/g, " ");
+  const limpo = nome.normalize("NFC").trim().replace(/\s+/g, " ");
   if (limpo.length < 5 || limpo.length > 80) return null;
   if (!/^[\p{L}' .-]+$/u.test(limpo)) return null;
   const palavras = limpo.split(" ").map((p) => p.replace(/[' .-]/g, "")).filter(Boolean);
