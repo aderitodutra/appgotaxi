@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Tabs, router } from "expo-router";
 import { Text, View, StyleSheet, Alert, Platform } from "react-native";
 import Constants from "expo-constants";
+import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useProAuth, PRO_COLORS, PRO_JOB, PRO_ICONS } from "@/context/ProAuthContext";
 import RideRequestOverlay from "@/components/RideRequestOverlay";
@@ -36,10 +37,10 @@ if (!isExpoGo) {
   }
 }
 
-function TabIcon({ icon, label, color }: { icon: string; label: string; color: string }) {
+function TabIcon({ icon, label, color }: { icon: React.ReactNode; label: string; color: string }) {
   return (
     <View style={styles.iconWrap}>
-      <Text style={styles.icon}>{icon}</Text>
+      {typeof icon === "string" ? <Text style={styles.icon}>{icon}</Text> : icon}
       <Text style={[styles.label, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{label}</Text>
     </View>
   );
@@ -306,7 +307,7 @@ export default function ProTabsLayout() {
         <Tabs.Screen name="ganhos"
           options={{ tabBarIcon: ({ color }) => <TabIcon icon="💰" label="Ganhos" color={color} /> }} />
         <Tabs.Screen name="perfil"
-          options={{ tabBarIcon: ({ color }) => <TabIcon icon="☰" label="Menu" color={color} /> }} />
+          options={{ tabBarIcon: ({ color }) => <TabIcon icon={<Feather name="menu" size={26} color={color === "#444" ? "#E5E7EB" : color} />} label="Menu" color={color} /> }} />
       </Tabs>
 
       <GeneroProGate />
