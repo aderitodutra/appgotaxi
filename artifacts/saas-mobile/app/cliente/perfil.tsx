@@ -12,6 +12,7 @@ import Colors from "@/constants/colors";
 import { useCustomerAuth, type FormaPagamento } from "@/context/CustomerAuthContext";
 import ClienteBottomNav from "@/components/ClienteBottomNav";
 import MercadoPagoCardTokenizer from "@/components/MercadoPagoCardTokenizer";
+import ExcluirContaModal from "@/components/ExcluirContaModal";
 import {
   deleteSavedCard, getSavedCard, getSavedCardConfig, isPaymentUnauthorized, saveCard,
   type SavedCard, type SavedCardConfig,
@@ -64,7 +65,8 @@ export default function PerfilScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === "dark";
   const colors = isDark ? Colors.dark : Colors.light;
-  const { customer, logout, updateProfile, uploadAvatar, isLoggedIn } = useCustomerAuth();
+  const { customer, logout, updateProfile, uploadAvatar, isLoggedIn, excluirConta } = useCustomerAuth();
+  const [excluirVisivel, setExcluirVisivel] = useState(false);
 
   const [suporteNumero, setSuporteNumero] = useState("5511900000000");
   const [avatarLoading, setAvatarLoading] = useState(false);
@@ -582,9 +584,27 @@ export default function PerfilScreen() {
           <Feather name="log-out" size={18} color="#EF4444" />
           <Text style={[styles.sairBtnText, { fontFamily: "Inter_600SemiBold" }]}>Sair da conta</Text>
         </Pressable>
+        <Pressable onPress={() => setExcluirVisivel(true)} style={{ alignItems: "center", paddingVertical: 12, marginBottom: 8 }}>
+          <Text style={{ color: "#94A3B8", fontSize: 13, fontFamily: "Inter_500Medium", textDecorationLine: "underline" }}>Excluir minha conta</Text>
+        </Pressable>
       </ScrollView>
 
       <ClienteBottomNav activeTab="perfil" />
+
+      <ExcluirContaModal
+        visible={excluirVisivel}
+        campo="senha"
+        onClose={() => setExcluirVisivel(false)}
+        onConfirm={async (senha) => {
+          const r = await excluirConta(senha);
+          if (r.ok) {
+            setExcluirVisivel(false);
+            router.replace("/cliente" as any);
+            Alert.alert("Conta excluída", "Sua conta foi excluída.");
+          }
+          return r;
+        }}
+      />
 
       {/* MODAL: ENDEREÇO */}
       <Modal visible={enderecoModal} transparent animationType="slide" onRequestClose={() => setEnderecoModal(false)}>

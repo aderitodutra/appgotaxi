@@ -14,6 +14,7 @@ import PassageirosPro from "@/components/PassageirosPro";
 import { fotoUrl } from "@/utils/fotoUrl";
 import * as ImagePicker from "expo-image-picker";
 import QRCode from "react-native-qrcode-svg";
+import ExcluirContaModal from "@/components/ExcluirContaModal";
 import { useProAuth, PRO_COLORS, PRO_LABELS, PRO_ICONS } from "@/context/ProAuthContext";
 import { gerarPixQRCode } from "@/utils/pixQrCode";
 
@@ -414,7 +415,8 @@ function formatData(iso?: string) {
 }
 
 export default function ProPerfil() {
-  const { proUser, logout, refreshPerfil, updateLocal } = useProAuth();
+  const { proUser, logout, excluirConta, refreshPerfil, updateLocal } = useProAuth();
+  const [excluirVisivel, setExcluirVisivel] = useState(false);
   const [editando, setEditando] = useState(false);
   const [tela, setTela] = useState<TelaMenu | null>(null);
   const { info: destinoInfo, setInfo: setDestinoInfo, carregar: carregarDestino } = useDestino(proUser?.token);
@@ -810,8 +812,27 @@ export default function ProPerfil() {
         <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
           <Text style={styles.logoutTxt}>Sair da conta</Text>
         </TouchableOpacity>
+        <TouchableOpacity onPress={() => setExcluirVisivel(true)} style={{ alignItems: "center", paddingVertical: 14 }}>
+          <Text style={{ color: "#666", fontSize: 13, textDecorationLine: "underline" }}>Excluir minha conta</Text>
+        </TouchableOpacity>
 
       </ScrollView>
+
+      <ExcluirContaModal
+        visible={excluirVisivel}
+        campo="PIN"
+        onClose={() => setExcluirVisivel(false)}
+        onConfirm={async (pin) => {
+          const r = await excluirConta(pin);
+          if (r.ok) {
+            setExcluirVisivel(false);
+            router.replace("/pro/bem-vindo" as any);
+            await logout();
+            Alert.alert("Conta excluída", "Sua conta foi excluída.");
+          }
+          return r;
+        }}
+      />
 
       {/* Tela de cada item do Menu */}
       <Modal visible={tela !== null} animationType="slide" onRequestClose={fecharTela}>

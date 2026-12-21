@@ -61,6 +61,7 @@ interface ProAuthContextType {
     cpf?: string; tipo_profissional: TipoPro; genero?: "feminino" | "masculino";
   }) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
+  excluirConta: (pin: string) => Promise<{ ok: boolean; error?: string }>;
   refreshPerfil: () => Promise<void>;
   updateLocal: (data: Partial<ProUser>) => void;
 }
@@ -230,6 +231,22 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
     setTimeout(() => setProUser(null), 800);
   }, []);
 
+  const excluirConta = useCallback(async (pin: string) => {
+    if (!proUser?.token) return { ok: false, error: "Não autenticado" };
+    try {
+      const res = await fetch(`${API_BASE}/motorista-app/excluir-conta`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${proUser.token}` },
+        body: JSON.stringify({ pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.message || data.error || "Não foi possível excluir a conta" };
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Sem conexão com o servidor" };
+    }
+  }, [proUser]);
+
   const refreshPerfil = useCallback(async () => {
     if (!proUser?.token) return;
     try {
@@ -254,7 +271,7 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
     <ProAuthContext.Provider value={{
       proUser, isLoaded, isLoggedIn: !!proUser,
       online, setOnline,
-      login, cadastro, logout, refreshPerfil, updateLocal,
+      login, cadastro, logout, excluirConta, refreshPerfil, updateLocal,
     }}>
       {children}
     </ProAuthContext.Provider>

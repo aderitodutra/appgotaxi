@@ -3,6 +3,7 @@ import { db } from "@workspace/db";
 import { usuariosTable, empresasTable } from "@workspace/db/schema";
 import { eq, sql } from "drizzle-orm";
 import multer from "multer";
+import { randomBytes } from "node:crypto";
 import path from "path";
 import fs from "fs";
 import { uploadImageToGCS } from "../lib/uploadImage";
@@ -226,6 +227,35 @@ function gerarCodigoReferralU(nome: string, id: number): string {
   const prefix = (nome || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4) || "GT";
   return `${prefix}${String(id).padStart(4, "0")}`;
 }
+
+// Exclusão de conta pelo próprio cliente (exigida pela App Store e pelo Google Play).
+// Os dados pessoais são apagados; pedidos e pagamentos ficam anônimos para fins legais/fiscais.
+router.post("/cliente-excluir-conta", async (req, res) => {
+  try {
+    const { token, senha } = req.body;
+    const userId = verifyCustomerToken(token);
+    if (!userId) return res.status(401).json({ error: "unauthorized", message: "Sessão expirada. Entre novamente." });
+    if (!senha) return res.status(400).json({ error: "bad_request", message: "Digite sua senha." });
+    const [usuario] = await db.select().from(usuariosTable).where(eq(usuariosTable.id, userId)).limit(1);
+    if (!usuario || usuario.papel !== "cliente") return res.status(404).json({ error: "not_found", message: "Cadastro não encontrado" });
+    if (usuario.senhaHash !== String(senha)) return res.status(401).json({ error: "unauthorized", message: "Senha incorreta" });
+    await db.execute(sql`
+      UPDATE usuarios SET
+        nome = 'Conta excluída',
+        email = ${`excluido-${userId}@excluido.gotaxi.com.br`},
+        telefone = NULL, avatar = NULL, endereco = NULL,
+        senha_hash = ${randomBytes(24).toString("hex")},
+        ativo = false
+      WHERE id = ${userId}
+    `);
+    await db.execute(sql`DELETE FROM customer_mercado_pago_cards WHERE customer_id = ${userId}`).catch(() => {});
+    await db.execute(sql`UPDATE push_tokens SET ativo = false, usuario_id = NULL WHERE usuario_id = ${userId}`).catch(() => {});
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error("[cliente-excluir-conta]", err);
+    return res.status(500).json({ error: "server_error", message: "Não foi possível excluir a conta" });
+  }
+});
 
 router.post("/cliente-register", async (req, res) => {
   try {
