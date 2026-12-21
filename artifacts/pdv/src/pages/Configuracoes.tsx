@@ -111,9 +111,9 @@ function FotoDestaqueBlock({ token }: { token: string | null }) {
         </div>
         <div className="space-y-2">
           <label className="inline-flex">
-            <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={enviando}
+            <input type="file" accept="image/jpeg,image/png,image/webp" className="peer sr-only" disabled={enviando}
               onChange={e => { enviar(e.target.files?.[0]); e.target.value = ""; }} />
-            <span className="cursor-pointer inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
+            <span className="cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
               {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageIcon className="w-4 h-4" />}
               {foto ? "Trocar foto" : "Enviar foto"}
             </span>
