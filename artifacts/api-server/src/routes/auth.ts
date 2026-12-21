@@ -97,11 +97,7 @@ router.patch("/cliente-perfil", async (req, res) => {
     }
 
     const drizzleUpdates: Record<string, string | null> = {};
-    if (nome?.trim()) {
-      const nomeLimpo = nomeClienteValido(nome);
-      if (!nomeLimpo) return res.status(400).json({ error: "bad_request", message: MSG_NOME_INVALIDO });
-      drizzleUpdates.nome = nomeLimpo;
-    }
+    if (nome?.trim()) drizzleUpdates.nome = nome.trim();
     if (telefone) drizzleUpdates.telefone = normalizarTelefone(telefone);
     if (novaSenha && novaSenha.length >= 4) drizzleUpdates.senhaHash = novaSenha;
     if (endereco !== undefined) drizzleUpdates.endereco = endereco || null;
@@ -229,24 +225,6 @@ async function ensureUsuariosReferral() {
   } catch (_) {}
 }
 
-const MSG_NOME_INVALIDO = "Informe seu nome e sobrenome reais, só com letras.";
-
-function nomeClienteValido(nome: unknown): string | null {
-  if (typeof nome !== "string") return null;
-  const limpo = nome.trim().replace(/\s+/g, " ");
-  if (limpo.length < 5 || limpo.length > 80) return null;
-  if (!/^[\p{L}' .-]+$/u.test(limpo)) return null;
-  const palavras = limpo.split(" ").map((p) => p.replace(/[' .-]/g, "")).filter(Boolean);
-  if (palavras.filter((p) => p.length >= 2).length < 2) return null;
-  for (const p of palavras) {
-    const base = p.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    if (/(.)\1\1/.test(base)) return null;
-    if (base.length >= 3 && !/[aeiouy]/.test(base)) return null;
-    if (/[^aeiouy]{5,}/.test(base)) return null;
-  }
-  return limpo;
-}
-
 function gerarCodigoReferralU(nome: string, id: number): string {
   const prefix = (nome || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4) || "GT";
   return `${prefix}${String(id).padStart(4, "0")}`;
@@ -291,8 +269,6 @@ router.post("/cliente-register", async (req, res) => {
     if (senha.length < 4) {
       return res.status(400).json({ error: "bad_request", message: "Senha deve ter ao menos 4 caracteres" });
     }
-    const nomeLimpo = nomeClienteValido(nome);
-    if (!nomeLimpo) return res.status(400).json({ error: "bad_request", message: MSG_NOME_INVALIDO });
     await ensureUsuariosReferral();
     await ensureViagemSchema();
     const num = normalizarTelefone(telefone);
@@ -304,7 +280,7 @@ router.post("/cliente-register", async (req, res) => {
       return res.status(409).json({ error: "conflict", message: "Telefone já cadastrado" });
     }
     const [novoUsuario] = await db.insert(usuariosTable).values({
-      nome: nomeLimpo,
+      nome: nome.trim(),
       email: `${num}@cliente.gotaxi`,
       senhaHash: senha,
       telefone: num,

@@ -68,6 +68,7 @@ function FotoDestaqueBlock({ token }: { token: string | null }) {
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const auth = { Authorization: `Bearer ${token}` };
+  const SESSAO_EXPIRADA = "Sua sessão expirou. Clique em Sair da conta e entre novamente.";
 
   useEffect(() => {
     if (!token) return;
@@ -84,6 +85,7 @@ function FotoDestaqueBlock({ token }: { token: string | null }) {
       fd.append("foto", blob, "destaque.jpg");
       const r = await fetch("/api/pdv/foto-destaque", { method: "POST", headers: auth, body: fd });
       const d = await r.json().catch(() => ({}));
+      if (r.status === 401) throw new Error(SESSAO_EXPIRADA);
       if (!r.ok) throw new Error(d.message || "Não foi possível enviar a foto.");
       setFoto(d.foto);
     } catch (e: any) {
@@ -93,9 +95,11 @@ function FotoDestaqueBlock({ token }: { token: string | null }) {
   };
 
   const remover = async () => {
+    setErro(null);
     setEnviando(true);
     const r = await fetch("/api/pdv/foto-destaque", { method: "DELETE", headers: auth }).catch(() => null);
     if (r?.ok) setFoto(null);
+    else setErro(r?.status === 401 ? SESSAO_EXPIRADA : "Não foi possível remover a foto.");
     setEnviando(false);
   };
 
@@ -111,9 +115,9 @@ function FotoDestaqueBlock({ token }: { token: string | null }) {
         </div>
         <div className="space-y-2">
           <label className="inline-flex">
-            <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={enviando}
+            <input type="file" accept="image/jpeg,image/png,image/webp" className="peer sr-only" disabled={enviando}
               onChange={e => { enviar(e.target.files?.[0]); e.target.value = ""; }} />
-            <span className="cursor-pointer inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
+            <span className="cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
               {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageIcon className="w-4 h-4" />}
               {foto ? "Trocar foto" : "Enviar foto"}
             </span>

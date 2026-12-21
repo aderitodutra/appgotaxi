@@ -802,12 +802,18 @@ router.get("/foto-destaque", async (req, res) => {
 
 router.post("/foto-destaque", productImageUpload.single("foto"), async (req, res) => {
   try {
-    const empresaId = getEmpresaId(req);
+    const empresaId = verifyPdvFinancialToken(req)?.empresaId;
     if (!empresaId) return res.status(401).json({ error: "unauthorized" });
     const file = (req as any).file;
     if (!file) return res.status(400).json({ error: "no_file", message: "Envie uma imagem JPG, PNG ou WEBP." });
     if (file.size > FOTO_DESTAQUE_MAX_BYTES) return res.status(413).json({ error: "too_large", message: "Imagem muito grande. Use 250 × 250." });
-    const foto = await uploadImageToGCS(file.buffer, file.originalname, "destaque");
+    const b: Buffer = file.buffer;
+    const ext = b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? ".jpg"
+      : b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? ".png"
+      : b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP" ? ".webp"
+      : null;
+    if (!ext) return res.status(400).json({ error: "invalid_image", message: "Envie uma imagem JPG, PNG ou WEBP." });
+    const foto = await uploadImageToGCS(b, `destaque${ext}`, "destaque");
     await db.execute(sql`UPDATE empresas SET foto_destaque = ${foto} WHERE id = ${empresaId}`);
     return res.json({ foto: apiImagePublicUrl(foto) });
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
@@ -815,7 +821,7 @@ router.post("/foto-destaque", productImageUpload.single("foto"), async (req, res
 
 router.delete("/foto-destaque", async (req, res) => {
   try {
-    const empresaId = getEmpresaId(req);
+    const empresaId = verifyPdvFinancialToken(req)?.empresaId;
     if (!empresaId) return res.status(401).json({ error: "unauthorized" });
     await db.execute(sql`UPDATE empresas SET foto_destaque = NULL WHERE id = ${empresaId}`);
     return res.json({ ok: true });
