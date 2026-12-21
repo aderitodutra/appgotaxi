@@ -796,6 +796,45 @@ router.patch("/fcm-token", async (req: Request, res: Response) => {
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
 
+// ── POST /excluir-conta — o próprio profissional exclui a conta (App Store/Google Play) ──
+// Dados pessoais são apagados; corridas, pagamentos e saldo a receber ficam no histórico.
+router.post("/excluir-conta", async (req: Request, res: Response) => {
+  await ensureTable();
+  const motoristaId = getMotoristaId(req);
+  if (!motoristaId) return res.status(401).json({ error: "unauthorized", message: "Sessão expirada. Entre novamente." });
+  const { pin } = req.body;
+  if (!pin) return res.status(400).json({ error: "bad_request", message: "Digite seu PIN." });
+  try {
+    const rows = await db.execute(sql`SELECT senha_pin FROM motoristas_app WHERE id = ${motoristaId}`);
+    const motorista = rows.rows[0] as any;
+    if (!motorista) return res.status(404).json({ error: "not_found", message: "Cadastro não encontrado" });
+    if (String(motorista.senha_pin) !== String(pin)) return res.status(401).json({ error: "pin_incorreto", message: "PIN incorreto" });
+    await ensureExtraDocColumns();
+    const ativas = await db.execute(sql`
+      SELECT 1 FROM corridas_solicitadas
+      WHERE motorista_id = ${motoristaId} AND status IN ('aceita', 'em_andamento', 'finalizando_pagamento')
+      UNION ALL
+      SELECT 1 FROM pedidos_pdv WHERE boy_id = ${motoristaId} AND status NOT IN ('entregue', 'cancelado')
+      LIMIT 1
+    `);
+    if (ativas.rows.length > 0) {
+      return res.status(409).json({ error: "trabalho_em_andamento", message: "Conclua a corrida ou a entrega em andamento antes de excluir a conta." });
+    }
+    await db.execute(sql`
+      UPDATE motoristas_app SET
+        nome = 'Conta excluída', telefone = ${`excluido-${motoristaId}`},
+        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false,
+        doc_cnh = NULL, doc_veiculo = NULL, doc_selfie = NULL, doc_antecedentes = NULL, doc_rg = NULL
+      WHERE id = ${motoristaId}
+    `);
+    await db.execute(sql`UPDATE motoristas_app SET fcm_token = NULL WHERE id = ${motoristaId}`).catch(() => {});
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error("[motorista-app/excluir-conta]", err);
+    return res.status(500).json({ error: "server_error", message: "Não foi possível excluir a conta" });
+  }
+});
+
 // ── PATCH /alterar-pin — motorista changes their PIN ───────────────────────────
 router.patch("/alterar-pin", async (req: Request, res: Response) => {
   await ensureTable();
