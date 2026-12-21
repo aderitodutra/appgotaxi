@@ -818,6 +818,7 @@ router.post("/excluir-conta", async (req: Request, res: Response) => {
       UNION ALL
       SELECT 1 FROM entregas_solicitadas
       WHERE profissional_id = ${motoristaId} AND status IN ('aceita', 'em_andamento', 'finalizando_pagamento')
+        AND entrega_id IS NOT NULL AND pedido_pdv_id IS NULL
       UNION ALL
       SELECT 1 FROM pedidos_pdv WHERE boy_id = ${motoristaId} AND status NOT IN ('entregue', 'cancelado')
       LIMIT 1
