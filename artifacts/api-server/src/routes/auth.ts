@@ -242,7 +242,6 @@ function nomeClienteValido(nome: unknown): string | null {
     const base = p.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     if (/(.)\1\1/.test(base)) return null;
     if (base.length >= 3 && !/[aeiouy]/.test(base)) return null;
-    if (/[^aeiouy]{5,}/.test(base)) return null;
   }
   return limpo;
 }
