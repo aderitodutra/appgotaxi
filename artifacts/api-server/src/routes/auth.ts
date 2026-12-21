@@ -80,6 +80,8 @@ router.patch("/cliente-perfil", async (req, res) => {
     if (!token) return res.status(401).json({ error: "unauthorized", message: "Token obrigatório" });
     const userId = verifyCustomerToken(token);
     if (!userId) return res.status(401).json({ error: "unauthorized", message: "Token inválido ou expirado" });
+    const [conta] = await db.select({ ativo: usuariosTable.ativo }).from(usuariosTable).where(eq(usuariosTable.id, userId)).limit(1);
+    if (!conta || conta.ativo === false) return res.status(401).json({ error: "unauthorized", message: "Conta excluída ou desativada" });
 
     await ensureViagemSchema();
     let generoDefinido = false;
