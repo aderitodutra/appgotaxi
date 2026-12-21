@@ -599,6 +599,7 @@ router.get("/parceiros", async (req, res) => {
       parceiros = parceiros.filter((r: any) => {
         if (r.lat_loja == null || r.lng_loja == null) return false;
         const raio = Number(r.raio_visibilidade_km) || 50;
+        if (raio >= 500) return true;
         return distanciaKm(userLat, userLng, Number(r.lat_loja), Number(r.lng_loja)) <= raio;
       });
     }
