@@ -802,7 +802,7 @@ router.get("/foto-destaque", async (req, res) => {
 
 router.post("/foto-destaque", productImageUpload.single("foto"), async (req, res) => {
   try {
-    const empresaId = getEmpresaId(req);
+    const empresaId = verifyPdvFinancialToken(req)?.empresaId;
     if (!empresaId) return res.status(401).json({ error: "unauthorized" });
     const file = (req as any).file;
     if (!file) return res.status(400).json({ error: "no_file", message: "Envie uma imagem JPG, PNG ou WEBP." });
@@ -815,7 +815,7 @@ router.post("/foto-destaque", productImageUpload.single("foto"), async (req, res
 
 router.delete("/foto-destaque", async (req, res) => {
   try {
-    const empresaId = getEmpresaId(req);
+    const empresaId = verifyPdvFinancialToken(req)?.empresaId;
     if (!empresaId) return res.status(401).json({ error: "unauthorized" });
     await db.execute(sql`UPDATE empresas SET foto_destaque = NULL WHERE id = ${empresaId}`);
     return res.json({ ok: true });
