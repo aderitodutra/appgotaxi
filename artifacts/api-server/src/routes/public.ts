@@ -176,6 +176,7 @@ router.get("/viagens/rotas", async (req, res) => {
         AND vh.vagas_ocupadas < vh.vagas_total
       WHERE vr.ativo = true ${filter}
       GROUP BY vr.id, vr.origem, vr.destino, vr.duracao_minutos, vr.tipo, vr.empresa_id, e.nome, e.cor_primaria
+      HAVING COUNT(vh.id) > 0
       ORDER BY vr.origem, vr.destino
     `);
 
