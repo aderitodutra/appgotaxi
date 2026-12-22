@@ -176,9 +176,12 @@ export default function ViagensNovaVenda() {
     if (!rotaSel) return;
     const params = new URLSearchParams({ rota_id: String(rotaSel.id) });
     if (dataFiltro) params.set("data", dataFiltro);
-    const hoje = hojeLocal();
     fetch(`${API}/horarios?${params}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json()).then(d => setHorarios(Array.isArray(d) ? d.filter((h: Horario) => String(h.data_partida).slice(0, 10) >= hoje) : []));
+      .then(r => r.json()).then(d => {
+        const agora = Date.now();
+        setHorarios(Array.isArray(d) ? d.filter((h: Horario) =>
+          new Date(`${String(h.data_partida).slice(0, 10)}T${String(h.hora_partida).slice(0, 5)}:00`).getTime() > agora) : []);
+      });
   }, [rotaSel, dataFiltro, token]);
 
   // Busca clientes
