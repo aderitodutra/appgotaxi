@@ -211,7 +211,10 @@ export default function ViagensNovaVenda() {
           body: JSON.stringify({ nome: novoCliente.nome, cpf: novoCliente.cpf || null, telefone: novoCliente.telefone || null }),
         });
         const c = await res.json();
+        if (!res.ok || !c?.id) throw new Error(c?.error || "Erro ao cadastrar passageiro");
         clienteId = c.id;
+        setClienteSel(c);
+        setModoNovo(false);
       }
       const res = await fetch(`${API}/passagens`, {
         method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -340,7 +343,7 @@ export default function ViagensNovaVenda() {
       {horarioSel && (
         <div>
           <label className="text-xs text-muted-foreground font-medium mb-1.5 block">Número do assento (opcional)</label>
-          <input type="text" placeholder="Ex: 12A" value={assento} onChange={e => setAssento(e.target.value)}
+          <input type="number" min={1} max={horarioSel?.vagas_total} placeholder="Ex: 12" value={assento} onChange={e => setAssento(e.target.value.replace(/\D/g, ""))}
             className="w-full bg-secondary border border-border rounded-xl px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50" />
         </div>
       )}

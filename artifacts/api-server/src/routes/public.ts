@@ -244,7 +244,10 @@ router.get("/viagens/horarios/:id/assentos", async (req, res) => {
     `);
     return res.json({
       vagas_total: Number((h.rows[0] as any).vagas_total ?? 0),
-      ocupados: ocupados.rows.map((r: any) => String(r.assento)),
+      ocupados: ocupados.rows.map((r: any) => {
+        const a = String(r.assento).trim().toUpperCase();
+        return /^\d+$/.test(a) ? String(Number(a)) : a;
+      }),
     });
   } catch (err) {
     console.error(err);

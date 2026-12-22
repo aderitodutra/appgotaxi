@@ -125,7 +125,8 @@ router.post("/passagens", async (req, res) => {
     }
     const assentoOcupado = await db.execute(`
       SELECT 1 FROM viagens_passagens
-      WHERE horario_id = ${Number(horario_id)} AND status <> 'cancelado' AND TRIM(assento) = '${assentoNum}'
+      WHERE horario_id = ${Number(horario_id)} AND status <> 'cancelado'
+        AND NULLIF(LTRIM(TRIM(assento), '0'), '') = '${assentoNum}'
       LIMIT 1
     `);
     if (assentoOcupado.rows[0]) {
