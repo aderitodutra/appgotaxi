@@ -9,7 +9,7 @@ import { sql } from "drizzle-orm";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
-import { uploadImageToGCS } from "../lib/uploadImage";
+import { safeUploadExt, uploadImageToGCS } from "../lib/uploadImage";
 import { finalizeServicePayment, mercadoPagoFailure, settleServiceEarning } from "./payments";
 import { issueMotoristaToken, motoristaIdFromRequest } from "../lib/motoristaToken";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -26,7 +26,7 @@ if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname) || ".jpg";
+    const ext = safeUploadExt(file.originalname);
     cb(null, `doc_${Date.now()}_${Math.random().toString(36).slice(2)}${ext}`);
   },
 });

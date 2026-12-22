@@ -27,13 +27,36 @@ export function apiImagePublicUrl(image: string | null | undefined): string | nu
   return /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(base) ? `${base}${image}` : image;
 }
 
+/** Extensão real pelo conteúdo do arquivo; ignora nome e tipo enviados pelo cliente. */
+export function detectFileExt(buffer: Buffer): string | null {
+  if (buffer.length < 12) return null;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return ".jpg";
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return ".png";
+  if (buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") return ".webp";
+  if (buffer.toString("ascii", 0, 4) === "GIF8") return ".gif";
+  if (buffer.toString("ascii", 0, 5) === "%PDF-") return ".pdf";
+  return null;
+}
+
+/** Extensão segura para arquivos gravados direto no disco pelo multer. */
+export function safeUploadExt(originalName: string): string {
+  const ext = path.extname(originalName || "").toLowerCase();
+  return [".jpg", ".jpeg", ".png", ".webp", ".gif", ".pdf"].includes(ext) ? ext : ".bin";
+}
+
+function requireSafeExt(buffer: Buffer): string {
+  const ext = detectFileExt(buffer);
+  if (!ext) throw new Error("unsupported_file_type");
+  return ext;
+}
+
 async function uploadImageLocally(
   buffer: Buffer,
   originalName: string,
   folder: string,
 ): Promise<string> {
   const safeFolder = folder.replace(/[^a-zA-Z0-9_-]/g, "") || "uploads";
-  const ext = path.extname(originalName).toLowerCase() || ".jpg";
+  const ext = requireSafeExt(buffer);
   const filename = `${Date.now()}_${randomUUID()}${ext}`;
   const destination = path.join(LOCAL_UPLOADS_DIR, safeFolder);
   await fs.mkdir(destination, { recursive: true });
@@ -50,7 +73,7 @@ export async function uploadImageToGCS(
     return uploadImageLocally(buffer, originalName, folder);
   }
 
-  const ext = path.extname(originalName) || ".jpg";
+  const ext = requireSafeExt(buffer);
   const filename = `${folder}/${Date.now()}_${randomUUID()}${ext}`;
 
   try {

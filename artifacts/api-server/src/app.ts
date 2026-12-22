@@ -49,8 +49,22 @@ const UPLOADS_PATH = process.env.UPLOADS_DIR
 const SOUNDS_PATH = resolvePublic("public/sounds");
 console.log("[static] uploads:", UPLOADS_PATH, "sounds:", SOUNDS_PATH);
 
-app.use("/uploads", express.static(UPLOADS_PATH));
-app.use("/api/uploads", express.static(UPLOADS_PATH));
+// Arquivos enviados por usuários nunca podem rodar como página no domínio da API/admin.
+const INLINE_UPLOAD_TYPES = /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/;
+const UPLOAD_TYPES: Record<string, string> = {
+  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".pdf": "application/pdf",
+};
+function setUploadHeaders(res: Response, contentType: string) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (contentType !== "application/pdf") res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox");
+  if (!INLINE_UPLOAD_TYPES.test(contentType)) res.setHeader("Content-Disposition", "attachment");
+}
+const uploadsStatic = express.static(UPLOADS_PATH, {
+  setHeaders: (res, filePath) => setUploadHeaders(res as Response, UPLOAD_TYPES[path.extname(filePath).toLowerCase()] || "application/octet-stream"),
+});
+
+app.use("/uploads", uploadsStatic);
+app.use("/api/uploads", uploadsStatic);
 app.use("/api/sounds", express.static(SOUNDS_PATH));
 
 async function getConfigSistema(chave: string): Promise<string | null> {
@@ -82,6 +96,7 @@ app.get(["/api/images/:folder/:file", "/images/:folder/:file"], async (req: Requ
   const result = await serveImageFromStorage(`${folder}/${file}`);
   if (!result) return (res as any).status(404).send("Not found");
   res.setHeader("Content-Type", result.contentType);
+  setUploadHeaders(res, result.contentType);
   res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
   (result.stream as any).pipe(res);
 });
