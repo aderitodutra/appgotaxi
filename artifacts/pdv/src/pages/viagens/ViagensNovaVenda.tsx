@@ -226,7 +226,10 @@ export default function ViagensNovaVenda() {
           operador_nome: user?.nome,
         }),
       });
-      if (!res.ok) throw new Error("Erro ao registrar venda");
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Erro ao registrar venda");
+      }
       const data = await res.json();
       setPassagemId(data.id);
       setStep(4);

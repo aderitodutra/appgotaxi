@@ -119,6 +119,19 @@ router.post("/passagens", async (req, res) => {
       return res.status(400).json({ error: "Sem vagas disponíveis neste horário" });
     }
 
+    const assentoNum = Number(String(assento).trim());
+    if (!Number.isInteger(assentoNum) || assentoNum < 1 || assentoNum > Number(horario.vagas_total)) {
+      return res.status(400).json({ error: `Escolha um assento entre 1 e ${Number(horario.vagas_total)}` });
+    }
+    const assentoOcupado = await db.execute(`
+      SELECT 1 FROM viagens_passagens
+      WHERE horario_id = ${Number(horario_id)} AND status <> 'cancelado' AND TRIM(assento) = '${assentoNum}'
+      LIMIT 1
+    `);
+    if (assentoOcupado.rows[0]) {
+      return res.status(409).json({ error: `O assento ${assentoNum} já foi vendido. Escolha outro.` });
+    }
+
     const empresaId = horario.empresa_id;
 
     // Find or create viagens_cliente record
@@ -147,7 +160,7 @@ router.post("/passagens", async (req, res) => {
       }
     }
 
-    const assentoSafe = String(assento).replace(/'/g, "''");
+    const assentoSafe = String(assentoNum);
     const fpSafe = String(forma_pagamento).replace(/'/g, "''");
 
     // Insert passagem

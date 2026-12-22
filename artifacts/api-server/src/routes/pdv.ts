@@ -1963,7 +1963,15 @@ router.post("/viagens/passagens", async (req, res) => {
     const FP_OK = new Set(["pix","dinheiro","credito","debito","cartao"]);
     const statusSafe = STATUS_OK.has(String(status)) ? String(status) : "confirmado";
     const fpSafe = FP_OK.has(String(forma_pagamento)) ? String(forma_pagamento) : "pix";
-    const assentoVal = assento ? `'${String(assento).replace(/'/g,"''")}'` : "NULL";
+    const assentoVal = assento ? `'${String(assento).trim().replace(/'/g,"''")}'` : "NULL";
+    if (assento) {
+      const ocupado = await db.execute(`
+        SELECT 1 FROM viagens_passagens
+        WHERE horario_id = ${Number(horario_id)} AND empresa_id = ${empresaId} AND status <> 'cancelado' AND TRIM(assento) = ${assentoVal}
+        LIMIT 1
+      `);
+      if (ocupado.rows[0]) return res.status(409).json({ error: `O assento ${String(assento).trim()} já foi vendido. Escolha outro.` });
+    }
     const clienteVal = cliente_id ? Number(cliente_id) : "NULL";
     const obsVal = observacoes ? `'${String(observacoes).replace(/'/g,"''")}'` : "NULL";
     const opVal = operador_nome ? `'${String(operador_nome).replace(/'/g,"''")}'` : "NULL";

@@ -109,6 +109,13 @@ function formatDate(d: string) {
   return `${dt.getDate().toString().padStart(2,"0")} ${MESES_P[dt.getMonth()]}`;
 }
 
+function cidadeCurta(endereco: string) {
+  const partes = String(endereco ?? "").split(",").map(p => p.trim()).filter(Boolean);
+  if (partes.length > 1 && /^bra[sz]il$/i.test(partes[partes.length - 1])) partes.pop();
+  if (partes.length <= 1) return partes[0] ?? "";
+  return partes[partes.length - 1].split(" - ")[0];
+}
+
 function formatDateLong(d: string) {
   if (!d) return "";
   const dt = new Date(d + "T00:00:00");
@@ -159,6 +166,10 @@ export default function ClientePassagens() {
   const [horarios, setHorarios] = useState<Horario[]>([]);
   const [horarioSel, setHorarioSel] = useState<Horario | null>(null);
   const [assento, setAssento] = useState("");
+  const [destinosDisp, setDestinosDisp] = useState<string[]>([]);
+  const [proximas, setProximas] = useState<Horario[]>([]);
+  const [destinoModal, setDestinoModal] = useState(false);
+  const [assentosInfo, setAssentosInfo] = useState<{ total: number; ocupados: string[] } | null>(null);
   const [passageiroNome, setPassageiroNome] = useState(customer?.nome ?? "");
   const [passageiroCpf, setPassageiroCpf] = useState("");
   const [formaPag, setFormaPag] = useState<string>("pix");
@@ -286,6 +297,18 @@ export default function ClientePassagens() {
     }
   }, [empresaId]);
 
+  useEffect(() => {
+    const q = empresaId ? `?empresa_id=${empresaId}` : "";
+    fetch(`${API_BASE}/public/viagens/rotas${q}`)
+      .then(r => r.ok ? r.json() : [])
+      .then((d: Rota[]) => setDestinosDisp(Array.from(new Set((Array.isArray(d) ? d : []).map(r => r.destino))).sort()))
+      .catch(() => setDestinosDisp([]));
+    fetch(`${API_BASE}/public/viagens/proximas${q}`)
+      .then(r => r.ok ? r.json() : [])
+      .then(d => setProximas(Array.isArray(d) ? d : []))
+      .catch(() => setProximas([]));
+  }, [empresaId]);
+
   // ── Buscar horarios ────────────────────────────────────────────────────────
   const handleSelecionarRota = async (rota: Rota) => {
     setRotaSel(rota);
@@ -308,9 +331,33 @@ export default function ClientePassagens() {
     } catch { setPixInfo(null); }
   };
 
+  const carregarAssentos = (h: Horario) => {
+    fetch(`${API_BASE}/public/viagens/horarios/${h.id}/assentos`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => setAssentosInfo({
+        total: Number(d?.vagas_total) || Number(h.vagas_total) || 0,
+        ocupados: Array.isArray(d?.ocupados) ? d.ocupados.map(String) : [],
+      }))
+      .catch(() => setAssentosInfo({ total: Number(h.vagas_total) || 0, ocupados: [] }));
+  };
+
+  const handleSelecionarProxima = async (h: Horario) => {
+    const rota: Rota = {
+      id: h.rota_id, origem: h.origem, destino: h.destino, tipo: "", empresa_id: h.empresa_id,
+      empresa_nome: h.empresa_nome, preco_min: h.preco, preco_max: h.preco,
+      vagas_disponiveis: h.vagas_livres, total_horarios: 1,
+    };
+    setDestino(h.destino);
+    setRotas([rota]);
+    await handleSelecionarRota(rota);
+    await handleSelecionarHorario(h);
+  };
+
   const handleSelecionarHorario = async (h: Horario) => {
     setHorarioSel(h);
     setAssento("");
+    setAssentosInfo(null);
+    carregarAssentos(h);
     setErroCompra("");
     await fetchPixEmpresa(h.empresa_id);
     setStep("pagamento");
@@ -318,7 +365,7 @@ export default function ClientePassagens() {
 
   // ── Comprar passagem ───────────────────────────────────────────────────────
   const handleComprar = async () => {
-    if (!assento.trim()) { setErroCompra("Informe o número do assento"); return; }
+    if (!assento.trim()) { setErroCompra("Escolha o assento no mapa"); return; }
     if (!passageiroNome.trim()) { setErroCompra("Informe o nome do passageiro"); return; }
     if (!isLoggedIn || !customer?.token) {
       Alert.alert("Login necessário", "Faça login para comprar uma passagem.", [
@@ -362,7 +409,8 @@ export default function ClientePassagens() {
         setConfirmadoId({ id: data.id, codigo: data.codigo });
         setStep("confirmado");
       } else {
-        const err = await r.json();
+        const err = await r.json().catch(() => ({}));
+        if (r.status === 409 && horarioSel) { setAssento(""); carregarAssentos(horarioSel); }
         setErroCompra(err.error || "Erro ao comprar passagem.");
       }
     } catch {
@@ -781,7 +829,12 @@ export default function ClientePassagens() {
             </View>
             <View style={[styles.inputGroup, { borderColor: colors.border, backgroundColor: colors.backgroundSecondary }]}>
               <View style={[styles.inputDot, { backgroundColor: MOD_COLOR }]} />
-              <TextInput style={[styles.input, { color: colors.text, fontFamily: "Inter_400Regular" }]} placeholder="Cidade de destino *" placeholderTextColor={colors.textMuted} value={destino} onChangeText={setDestino} />
+              <Pressable style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }} onPress={() => setDestinoModal(true)}>
+                <Text style={[styles.input, { color: destino ? colors.text : colors.textMuted, fontFamily: "Inter_400Regular" }]} numberOfLines={1}>
+                  {destino ? cidadeCurta(destino) : "Cidade de destino *"}
+                </Text>
+                <Text style={{ color: colors.textMuted, fontSize: 12, fontFamily: "Inter_400Regular" }}>Selecione</Text>
+              </Pressable>
             </View>
           </View>
 
@@ -794,11 +847,21 @@ export default function ClientePassagens() {
             )}
           </Pressable>
 
-          <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: "Inter_600SemiBold" }]}>Destinos populares</Text>
-          {["Rio de Janeiro", "Curitiba", "Florianópolis", "Belo Horizonte"].map(dest => (
-            <Pressable key={dest} onPress={() => setDestino(dest)} style={[styles.destCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: "Inter_600SemiBold" }]}>Próximas viagens</Text>
+          {proximas.length === 0 && (
+            <Text style={{ color: colors.textMuted, fontSize: 13, fontFamily: "Inter_400Regular" }}>Nenhuma viagem disponível no momento</Text>
+          )}
+          {proximas.map(h => (
+            <Pressable key={h.id} onPress={() => handleSelecionarProxima(h)} style={[styles.destCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <Feather name="map-pin" size={16} color={MOD_COLOR} />
-              <Text style={[styles.destText, { color: colors.text, fontFamily: "Inter_500Medium" }]}>{dest}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.destText, { color: colors.text, fontFamily: "Inter_500Medium" }]} numberOfLines={1}>
+                  {cidadeCurta(h.origem)} → {cidadeCurta(h.destino)}
+                </Text>
+                <Text style={{ color: colors.textMuted, fontSize: 12, fontFamily: "Inter_400Regular" }} numberOfLines={1}>
+                  {formatDateLong(h.data_partida)} · {h.hora_partida?.slice(0,5)} · R$ {Number(h.preco).toFixed(2)}
+                </Text>
+              </View>
               <Feather name="chevron-right" size={16} color={colors.textMuted} />
             </Pressable>
           ))}
@@ -925,15 +988,47 @@ export default function ClientePassagens() {
 
           {/* Assento */}
           <View style={[styles.formCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.formLabel, { color: colors.text, fontFamily: "Inter_600SemiBold" }]}>Assento</Text>
-            <TextInput
-              style={[styles.formInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.backgroundSecondary, fontFamily: "Inter_400Regular" }]}
-              value={assento}
-              onChangeText={setAssento}
-              placeholder="Número do assento"
-              placeholderTextColor={colors.textMuted}
-              keyboardType="number-pad"
-            />
+            <Text style={[styles.formLabel, { color: colors.text, fontFamily: "Inter_600SemiBold" }]}>
+              {assento ? `Assento ${assento}` : "Escolha o assento"}
+            </Text>
+            <View style={styles.assentoLegenda}>
+              {[
+                { label: "Livre", bg: colors.backgroundSecondary, border: colors.border },
+                { label: "Ocupado", bg: "#EF444420", border: "#EF4444" },
+                { label: "Seu assento", bg: MOD_COLOR, border: MOD_COLOR },
+              ].map(l => (
+                <View key={l.label} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <View style={[styles.assentoMini, { backgroundColor: l.bg, borderColor: l.border }]} />
+                  <Text style={{ color: colors.textMuted, fontSize: 12, fontFamily: "Inter_400Regular" }}>{l.label}</Text>
+                </View>
+              ))}
+            </View>
+            {!assentosInfo ? (
+              <ActivityIndicator color={MOD_COLOR} style={{ marginVertical: 16 }} />
+            ) : (
+              <View style={{ gap: 8 }}>
+                {Array.from({ length: Math.ceil(assentosInfo.total / 4) }, (_, linha) => (
+                  <View key={linha} style={styles.assentoLinha}>
+                    {[0, 1, null, 2, 3].map((col, i) => {
+                      if (col === null) return <View key={i} style={styles.assentoCorredor} />;
+                      const n = linha * 4 + col + 1;
+                      if (n > assentosInfo.total) return <View key={i} style={styles.assentoVazio} />;
+                      const ocupado = assentosInfo.ocupados.includes(String(n));
+                      const sel = assento === String(n);
+                      return (
+                        <Pressable key={i} disabled={ocupado} onPress={() => { setAssento(String(n)); setErroCompra(""); }}
+                          style={[styles.assento, {
+                            backgroundColor: ocupado ? "#EF444420" : sel ? MOD_COLOR : colors.backgroundSecondary,
+                            borderColor: ocupado ? "#EF4444" : sel ? MOD_COLOR : colors.border,
+                          }]}>
+                          <Text style={{ fontSize: 13, fontFamily: "Inter_600SemiBold", color: ocupado ? "#EF4444" : sel ? "#fff" : colors.text }}>{n}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ))}
+              </View>
+            )}
           </View>
 
           {/* Passageiro */}
@@ -1046,6 +1141,30 @@ export default function ClientePassagens() {
         empresaNome={nomeEmpresa}
       />
 
+      {/* ── MODAL DESTINO ── */}
+      <Modal visible={destinoModal} transparent animationType="slide" onRequestClose={() => setDestinoModal(false)}>
+        <Pressable style={styles.modalOverlay} onPress={() => setDestinoModal(false)} />
+        <View style={[styles.modalSheet, { backgroundColor: colors.card }]}>
+          <View style={styles.modalHandle} />
+          <ScrollView contentContainerStyle={{ padding: 20 }}>
+            <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: "Inter_600SemiBold", marginBottom: 12 }]}>Escolha o destino</Text>
+            {destinosDisp.length === 0 && (
+              <Text style={{ color: colors.textMuted, fontSize: 13, fontFamily: "Inter_400Regular" }}>Nenhum destino disponível no momento</Text>
+            )}
+            {destinosDisp.map(d => (
+              <Pressable key={d} onPress={() => { setDestino(d); setDestinoModal(false); }}
+                style={[styles.destCard, { backgroundColor: destino === d ? MOD_COLOR + "18" : colors.background, borderColor: destino === d ? MOD_COLOR : colors.border }]}>
+                <Feather name="map-pin" size={16} color={MOD_COLOR} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.destText, { color: colors.text, fontFamily: "Inter_500Medium" }]} numberOfLines={1}>{cidadeCurta(d)}</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 12, fontFamily: "Inter_400Regular" }} numberOfLines={1}>{d}</Text>
+                </View>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      </Modal>
+
       {/* ── MODAL DETALHE PASSAGEM ── */}
       <Modal visible={!!passagemDetalhe} transparent animationType="slide" onRequestClose={() => setPassagemDetalhe(null)}>
         <Pressable style={styles.modalOverlay} onPress={() => setPassagemDetalhe(null)} />
@@ -1149,6 +1268,12 @@ const styles = StyleSheet.create({
   resumoRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   resumoCidade: { fontSize: 18 },
   formCard: { borderRadius: 14, borderWidth: 1, padding: 16 },
+  assentoLegenda: { flexDirection: "row", justifyContent: "center", gap: 14, marginBottom: 12 },
+  assentoMini: { width: 14, height: 14, borderRadius: 4, borderWidth: 1 },
+  assentoLinha: { flexDirection: "row", justifyContent: "center", gap: 8 },
+  assento: { width: 44, height: 40, borderRadius: 8, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  assentoVazio: { width: 44, height: 40 },
+  assentoCorredor: { width: 20 },
   formLabel: { fontSize: 15, marginBottom: 8 },
   formInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, height: 46, fontSize: 15 },
   fpOption: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 12, borderWidth: 1.5, padding: 12 },
