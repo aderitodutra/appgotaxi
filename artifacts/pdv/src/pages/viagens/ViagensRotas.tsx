@@ -27,6 +27,22 @@ function hojeLocal() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function duracaoTexto(min: number) {
+  return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}`;
+}
+
+function lerDuracao(txt: string): number | null | undefined {
+  const t = txt.trim().toLowerCase().replace(/\s+/g, "");
+  if (!t) return null;
+  const m = t.match(/^(\d{1,2})(?:[h:](\d{0,2})(?:min|m)?)?$/);
+  if (!m) return undefined;
+  const horas = Number(m[1]);
+  const minutos = m[2] ? Number(m[2]) : 0;
+  if (minutos > 59) return undefined;
+  const total = horas * 60 + minutos;
+  return total > 0 ? total : undefined;
+}
+
 function fmtData(d: string) { return d ? new Date(d + "T00:00:00").toLocaleDateString("pt-BR") : "—"; }
 function fmtHora(h: string) { return h ? h.slice(0, 5) : "—"; }
 
@@ -36,7 +52,7 @@ function RotaModal({ rota, onClose, onSaved, token }: {
   const [form, setForm] = useState({
     origem: rota?.origem ?? "",
     destino: rota?.destino ?? "",
-    duracao_minutos: rota?.duracao_minutos ? String(rota.duracao_minutos) : "",
+    duracao: rota?.duracao_minutos ? duracaoTexto(rota.duracao_minutos) : "",
     tipo: rota?.tipo ?? "onibus",
   });
   const [saving, setSaving] = useState(false);
@@ -45,13 +61,15 @@ function RotaModal({ rota, onClose, onSaved, token }: {
 
   const handleSave = async () => {
     if (!form.origem || !form.destino) { setError("Origem e destino obrigatórios"); return; }
+    const duracaoMin = lerDuracao(form.duracao);
+    if (duracaoMin === undefined) { setError("Duração inválida. Use horas e minutos, ex.: 4h00"); return; }
     setSaving(true); setError(null);
     try {
       const url = rota ? `${API}/rotas/${rota.id}` : `${API}/rotas`;
       const res = await fetch(url, {
         method: rota ? "PUT" : "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ origem: form.origem, destino: form.destino, duracao_minutos: form.duracao_minutos ? Number(form.duracao_minutos) : null, tipo: form.tipo }),
+        body: JSON.stringify({ origem: form.origem, destino: form.destino, duracao_minutos: duracaoMin, tipo: form.tipo }),
       });
       if (!res.ok) throw new Error("Erro ao salvar");
       const salva = await res.json().catch(() => null);
@@ -89,8 +107,8 @@ function RotaModal({ rota, onClose, onSaved, token }: {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs text-muted-foreground font-medium mb-1.5 block">Duração (minutos)</label>
-              <input type="number" placeholder="Ex: 240" value={form.duracao_minutos} onChange={e => set("duracao_minutos", e.target.value)}
+              <label className="text-xs text-muted-foreground font-medium mb-1.5 block">Duração (horas)</label>
+              <input type="text" inputMode="numeric" placeholder="Ex: 4h00" value={form.duracao} onChange={e => set("duracao", e.target.value)}
                 className="w-full bg-secondary border border-border rounded-xl px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50" />
             </div>
             <div>
