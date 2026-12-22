@@ -3,12 +3,12 @@ import { fmtHora } from "@/utils/dateFormat";
 import {
   View, Text, Pressable, StyleSheet, useColorScheme,
   Modal, KeyboardAvoidingView, Platform, TextInput,
-  FlatList, ActivityIndicator, SafeAreaView,
+  FlatList, ActivityIndicator, SafeAreaView, Alert,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import Colors from "@/constants/colors";
+import { useCustomerAuth } from "@/context/CustomerAuthContext";
 
 const API_BASE = process.env.EXPO_PUBLIC_DOMAIN
   ? `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`
@@ -48,6 +48,8 @@ export default function SegmentoBottomNav({
   const isDark = colorScheme === "dark";
   const colors = isDark ? Colors.dark : Colors.light;
 
+  const { customer } = useCustomerAuth();
+  const authHeader: Record<string, string> = customer?.token ? { Authorization: `Bearer ${customer.token}` } : {};
   const [chatOpen, setChatOpen] = useState(false);
   const [conversaId, setConversaId] = useState<number | null>(null);
   const [mensagens, setMensagens] = useState<Msg[]>([]);
@@ -58,27 +60,26 @@ export default function SegmentoBottomNav({
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const flatRef = useRef<FlatList>(null);
 
-  const getClienteToken = async (): Promise<string> => {
-    let token = await AsyncStorage.getItem("chat_cliente_token");
-    if (!token) {
-      token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
-      await AsyncStorage.setItem("chat_cliente_token", token);
-    }
-    return token;
-  };
-
   const abrirChat = async () => {
     if (!empresaId) return;
+    if (!customer?.token) {
+      Alert.alert("Entre na sua conta", "Para falar com a loja, entre na sua conta de cliente.");
+      return;
+    }
     setChatOpen(true);
     setLoadingChat(true);
     try {
-      const clienteToken = await getClienteToken();
       const r = await fetch(`${API_BASE}/chat/conversa`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ empresa_id: empresaId, cliente_nome: clienteNome || "Cliente", cliente_token: clienteToken }),
+        headers: { "Content-Type": "application/json", ...authHeader },
+        body: JSON.stringify({ empresa_id: empresaId }),
       });
       const data = await r.json();
+      if (!r.ok || !data?.id) {
+        setChatOpen(false);
+        Alert.alert("Suporte", data?.message || "Não foi possível abrir o chat. Entre na sua conta e tente de novo.");
+        return;
+      }
       setConversaId(data.id);
       await buscarMensagens(data.id);
     } catch {}
@@ -87,7 +88,7 @@ export default function SegmentoBottomNav({
 
   const buscarMensagens = useCallback(async (cid: number) => {
     try {
-      const r = await fetch(`${API_BASE}/chat/conversa/${cid}/mensagens`);
+      const r = await fetch(`${API_BASE}/chat/conversa/${cid}/mensagens`, { headers: authHeader });
       if (r.ok) {
         const data: Msg[] = await r.json();
         setMensagens(data);
@@ -99,7 +100,7 @@ export default function SegmentoBottomNav({
         setTimeout(() => flatRef.current?.scrollToEnd({ animated: false }), 100);
       }
     } catch {}
-  }, []);
+  }, [customer?.token]);
 
   useEffect(() => {
     if (chatOpen && conversaId) {
@@ -121,8 +122,8 @@ export default function SegmentoBottomNav({
     try {
       const r = await fetch(`${API_BASE}/chat/conversa/${conversaId}/mensagem`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ remetente: "cliente", mensagem: msg }),
+        headers: { "Content-Type": "application/json", ...authHeader },
+        body: JSON.stringify({ mensagem: msg }),
       });
       if (r.ok) {
         const nova = await r.json();
