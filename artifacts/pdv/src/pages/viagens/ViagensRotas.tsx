@@ -22,11 +22,16 @@ function formatDuracao(min: number | null) {
   return m > 0 ? `${h}h${m}min` : `${h}h`;
 }
 
+function hojeLocal() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 function fmtData(d: string) { return d ? new Date(d + "T00:00:00").toLocaleDateString("pt-BR") : "—"; }
 function fmtHora(h: string) { return h ? h.slice(0, 5) : "—"; }
 
 function RotaModal({ rota, onClose, onSaved, token }: {
-  rota: Rota | null; onClose: () => void; onSaved: () => void; token: string | null;
+  rota: Rota | null; onClose: () => void; onSaved: (criada?: Rota) => void; token: string | null;
 }) {
   const [form, setForm] = useState({
     origem: rota?.origem ?? "",
@@ -49,7 +54,8 @@ function RotaModal({ rota, onClose, onSaved, token }: {
         body: JSON.stringify({ origem: form.origem, destino: form.destino, duracao_minutos: form.duracao_minutos ? Number(form.duracao_minutos) : null, tipo: form.tipo }),
       });
       if (!res.ok) throw new Error("Erro ao salvar");
-      onSaved(); onClose();
+      const salva = await res.json().catch(() => null);
+      onClose(); onSaved(rota ? undefined : salva ?? undefined);
     } catch (e: any) { setError(e.message); }
     finally { setSaving(false); }
   };
@@ -112,7 +118,7 @@ function RotaModal({ rota, onClose, onSaved, token }: {
 function HorarioModal({ rotaId, horario, onClose, onSaved, token }: {
   rotaId: number; horario: Horario | null; onClose: () => void; onSaved: () => void; token: string | null;
 }) {
-  const today = new Date().toISOString().split("T")[0];
+  const today = hojeLocal();
   const [form, setForm] = useState({
     data_partida: horario?.data_partida ?? today,
     hora_partida: horario?.hora_partida ? horario.hora_partida.slice(0,5) : "08:00",
@@ -201,24 +207,29 @@ function HorarioModal({ rotaId, horario, onClose, onSaved, token }: {
   );
 }
 
-function RotaCard({ rota, token, onEdit, onDelete }: {
-  rota: Rota; token: string | null; onEdit: (r: Rota) => void; onDelete: (r: Rota) => void;
+function RotaCard({ rota, token, onEdit, onDelete, abrirNovoHorario = false, onNovoHorarioAberto }: {
+  rota: Rota; token: string | null; onEdit: (r: Rota) => void; onDelete: (r: Rota) => void; abrirNovoHorario?: boolean; onNovoHorarioAberto?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(abrirNovoHorario);
   const [horarios, setHorarios] = useState<Horario[]>([]);
   const [loadingH, setLoadingH] = useState(false);
-  const [addHorario, setAddHorario] = useState(false);
+  const [addHorario, setAddHorario] = useState(abrirNovoHorario);
   const Icon = TIPO_ICON[rota.tipo] ?? Bus;
   const cor = TIPO_COR[rota.tipo] ?? "#3B82F6";
 
   const loadHorarios = useCallback(() => {
     setLoadingH(true);
-    const today = new Date().toISOString().split("T")[0];
     fetch(`${API}/horarios?rota_id=${rota.id}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json())
       .then(d => { setHorarios(Array.isArray(d) ? d : []); setLoadingH(false); })
       .catch(() => setLoadingH(false));
   }, [rota.id, token]);
+
+  useEffect(() => {
+    if (!abrirNovoHorario) return;
+    loadHorarios();
+    onNovoHorarioAberto?.();
+  }, []);
 
   const toggleOpen = () => {
     if (!open) loadHorarios();
@@ -332,6 +343,7 @@ export default function ViagensRotas() {
   const [editing, setEditing] = useState<Rota | null>(null);
   const [deleting, setDeleting] = useState<Rota | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
+  const [rotaNova, setRotaNova] = useState<number | null>(null);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -388,13 +400,15 @@ export default function ViagensRotas() {
               token={token}
               onEdit={r => { setEditing(r); setModal("edit"); }}
               onDelete={r => setDeleting(r)}
+              abrirNovoHorario={rotaNova === r.id}
+              onNovoHorarioAberto={() => setRotaNova(null)}
             />
           ))}
         </div>
       )}
 
       {(modal === "new" || modal === "edit") && (
-        <RotaModal rota={modal === "edit" ? editing : null} onClose={() => { setModal(null); setEditing(null); }} onSaved={load} token={token} />
+        <RotaModal rota={modal === "edit" ? editing : null} onClose={() => { setModal(null); setEditing(null); }} onSaved={criada => { if (criada?.id) setRotaNova(criada.id); load(); }} token={token} />
       )}
 
       {deleting && (

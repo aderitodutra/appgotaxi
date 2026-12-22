@@ -23,6 +23,11 @@ const PAGAMENTOS = [
   { id: "debito", label: "Débito" },
 ];
 
+function hojeLocal() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 function StepIndicator({ step }: { step: number }) {
   return (
     <div className="flex items-center gap-2 mb-6">
@@ -140,7 +145,7 @@ export default function ViagensNovaVenda() {
 
   // Step 1 — Horário
   const [horarios, setHorarios] = useState<Horario[]>([]);
-  const [dataFiltro, setDataFiltro] = useState(new Date().toISOString().split("T")[0]);
+  const [dataFiltro, setDataFiltro] = useState("");
   const [horarioSel, setHorarioSel] = useState<Horario | null>(null);
   const [assento, setAssento] = useState("");
 
@@ -169,9 +174,14 @@ export default function ViagensNovaVenda() {
   // Carrega horários quando seleciona rota ou muda data
   useEffect(() => {
     if (!rotaSel) return;
-    const params = new URLSearchParams({ rota_id: String(rotaSel.id), data: dataFiltro });
+    const params = new URLSearchParams({ rota_id: String(rotaSel.id) });
+    if (dataFiltro) params.set("data", dataFiltro);
     fetch(`${API}/horarios?${params}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json()).then(d => setHorarios(Array.isArray(d) ? d : []));
+      .then(r => r.json()).then(d => {
+        const agora = Date.now();
+        setHorarios(Array.isArray(d) ? d.filter((h: Horario) =>
+          new Date(`${String(h.data_partida).slice(0, 10)}T${String(h.hora_partida).slice(0, 5)}:00`).getTime() > agora) : []);
+      });
   }, [rotaSel, dataFiltro, token]);
 
   // Busca clientes
@@ -287,12 +297,12 @@ export default function ViagensNovaVenda() {
       </div>
       <div>
         <label className="text-xs text-muted-foreground font-medium mb-1.5 block">Data da viagem</label>
-        <input type="date" value={dataFiltro} min={new Date().toISOString().split("T")[0]}
+        <input type="date" value={dataFiltro} min={hojeLocal()}
           onChange={e => setDataFiltro(e.target.value)}
           className="bg-secondary border border-border rounded-xl px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50" />
       </div>
       {!horarios.length ? (
-        <div className="text-center py-8 text-muted-foreground text-sm">Nenhum horário disponível nesta data</div>
+        <div className="text-center py-8 text-muted-foreground text-sm">{dataFiltro ? "Nenhum horário disponível nesta data" : "Nenhum horário cadastrado. Cadastre em Rotas e Horários → Adicionar horário."}</div>
       ) : (
         <div className="space-y-2">
           {horarios.map(h => {
@@ -304,6 +314,7 @@ export default function ViagensNovaVenda() {
                   horarioSel?.id === h.id ? "border-primary bg-primary/5" : "border-border hover:border-primary/50")}>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-3">
+                    {!dataFiltro && <span className="font-semibold text-foreground">{new Date(String(h.data_partida).slice(0, 10) + "T00:00:00").toLocaleDateString("pt-BR")}</span>}
                     <span className="font-bold text-foreground text-lg">{fmtHora(h.hora_partida)}</span>
                     {h.hora_chegada && <><span className="text-muted-foreground">→</span><span className="text-muted-foreground">{fmtHora(h.hora_chegada)}</span></>}
                   </div>
