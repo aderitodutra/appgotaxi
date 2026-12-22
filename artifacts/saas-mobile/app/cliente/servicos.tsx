@@ -130,6 +130,15 @@ export default function ClienteServicos() {
       Alert.alert("Pagamento", "Este serviço não tem preço definido. Escolha Pagamento Direto.");
       return;
     }
+    const dataAgenda = new Date(diaSel);
+    const [hora, minuto] = horarioSel.split(":").map(Number);
+    dataAgenda.setHours(hora, minuto, 0, 0);
+    if (dataAgenda.getTime() <= Date.now()) {
+      setDiaSel(diaAgenda(1).getTime());
+      setHorarioSel(null);
+      Alert.alert("Horário", "Esse horário já passou. Escolha o dia e o horário de novo.");
+      return;
+    }
     setLoading(true);
     try {
       const appMethod = paymentSource === "mercado_pago" ? formaSel : null;
@@ -139,9 +148,6 @@ export default function ClienteServicos() {
         if (!preparo.ok) return;
         appPaymentToken = preparo.paymentToken;
       }
-      const dataAgenda = new Date(diaSel);
-      const [hora, minuto] = horarioSel.split(":").map(Number);
-      dataAgenda.setHours(hora, minuto, 0, 0);
       const body = {
         empresa_id: empresaId,
         prestador_id: profSel?.id ?? servicoSel?.prestador_id ?? null,
