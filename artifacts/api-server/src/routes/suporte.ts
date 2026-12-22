@@ -2,6 +2,7 @@ import { Router } from "express";
 import { db } from "@workspace/db";
 import OpenAI from "openai";
 import { requireAdmin } from "../lib/adminAuth";
+import { verifyPdvFinancialToken } from "../lib/pdvFinancialAuth";
 
 const openai = new OpenAI({
   baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
@@ -9,14 +10,7 @@ const openai = new OpenAI({
 });
 
 function getEmpresaId(req: any): number | null {
-  const raw = req.headers["x-empresa-id"] || req.headers["authorization"]?.replace("Bearer ", "");
-  if (!raw) return null;
-  try {
-    const decoded = Buffer.from(String(raw), "base64").toString();
-    const parts = decoded.split(":");
-    if (parts.length >= 2) return Number(parts[1]);
-  } catch {}
-  return Number(req.headers["x-empresa-id"]) || null;
+  return verifyPdvFinancialToken(req)?.empresaId ?? null;
 }
 
 function esc(s: string) { return String(s ?? "").replace(/'/g, "''"); }

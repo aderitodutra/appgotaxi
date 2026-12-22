@@ -64,13 +64,13 @@ export default function Chat() {
 
   const fetchMensagens = useCallback(async (conversaId: number) => {
     try {
-      const r = await fetch(`${API_BASE}/chat/conversa/${conversaId}/mensagens`);
+      const r = await fetch(`${API_BASE}/chat/conversa/${conversaId}/mensagens`, { headers });
       if (r.ok) {
         const data: Mensagem[] = await r.json();
         setMensagens(data);
       }
     } catch {}
-  }, []);
+  }, [token]);
 
   useEffect(() => { fetchConversas(); }, [fetchConversas]);
 
