@@ -207,8 +207,8 @@ function HorarioModal({ rotaId, horario, onClose, onSaved, token }: {
   );
 }
 
-function RotaCard({ rota, token, onEdit, onDelete, abrirNovoHorario = false }: {
-  rota: Rota; token: string | null; onEdit: (r: Rota) => void; onDelete: (r: Rota) => void; abrirNovoHorario?: boolean;
+function RotaCard({ rota, token, onEdit, onDelete, abrirNovoHorario = false, onNovoHorarioAberto }: {
+  rota: Rota; token: string | null; onEdit: (r: Rota) => void; onDelete: (r: Rota) => void; abrirNovoHorario?: boolean; onNovoHorarioAberto?: () => void;
 }) {
   const [open, setOpen] = useState(abrirNovoHorario);
   const [horarios, setHorarios] = useState<Horario[]>([]);
@@ -225,7 +225,11 @@ function RotaCard({ rota, token, onEdit, onDelete, abrirNovoHorario = false }: {
       .catch(() => setLoadingH(false));
   }, [rota.id, token]);
 
-  useEffect(() => { if (abrirNovoHorario) loadHorarios(); }, [abrirNovoHorario, loadHorarios]);
+  useEffect(() => {
+    if (!abrirNovoHorario) return;
+    loadHorarios();
+    onNovoHorarioAberto?.();
+  }, []);
 
   const toggleOpen = () => {
     if (!open) loadHorarios();
@@ -397,6 +401,7 @@ export default function ViagensRotas() {
               onEdit={r => { setEditing(r); setModal("edit"); }}
               onDelete={r => setDeleting(r)}
               abrirNovoHorario={rotaNova === r.id}
+              onNovoHorarioAberto={() => setRotaNova(null)}
             />
           ))}
         </div>
