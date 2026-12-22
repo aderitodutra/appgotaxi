@@ -5,7 +5,7 @@ import { eq, desc, and, sql } from "drizzle-orm";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
-import { uploadImageToGCS, productImagePublicUrl, apiImagePublicUrl } from "../lib/uploadImage";
+import { safeUploadExt, uploadImageToGCS, productImagePublicUrl, apiImagePublicUrl } from "../lib/uploadImage";
 import { sendFcmNotification } from "./motorista-app";
 import { decodeClienteTokenFromReq, gerarComissaoCliente } from "../lib/comissaoAfiliado";
 import { createPdvToken, verifyPdvFinancialToken } from "../lib/pdvFinancialAuth";
@@ -17,7 +17,7 @@ fs.mkdirSync(uploadsDir, { recursive: true });
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, uploadsDir),
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname) || ".jpg";
+    const ext = safeUploadExt(file.originalname);
     cb(null, `comp_${Date.now()}${ext}`);
   },
 });
