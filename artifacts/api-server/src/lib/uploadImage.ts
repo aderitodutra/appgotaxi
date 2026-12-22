@@ -34,6 +34,9 @@ export function detectFileExt(buffer: Buffer): string | null {
   if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return ".png";
   if (buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") return ".webp";
   if (buffer.toString("ascii", 0, 4) === "GIF8") return ".gif";
+  if (buffer.toString("ascii", 4, 8) === "ftyp" && /^(heic|heix|hevc|hevx|heim|heis|mif1|msf1|heif)$/.test(buffer.toString("ascii", 8, 12))) {
+    return buffer.toString("ascii", 8, 12).startsWith("he") && buffer.toString("ascii", 8, 12) !== "heif" ? ".heic" : ".heif";
+  }
   if (buffer.toString("ascii", 0, 5) === "%PDF-") return ".pdf";
   return null;
 }
@@ -41,7 +44,7 @@ export function detectFileExt(buffer: Buffer): string | null {
 /** Extensão segura para arquivos gravados direto no disco pelo multer. */
 export function safeUploadExt(originalName: string): string {
   const ext = path.extname(originalName || "").toLowerCase();
-  return [".jpg", ".jpeg", ".png", ".webp", ".gif", ".pdf"].includes(ext) ? ext : ".bin";
+  return [".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".pdf"].includes(ext) ? ext : ".bin";
 }
 
 function requireSafeExt(buffer: Buffer): string {
@@ -115,6 +118,8 @@ function getMimeType(ext: string): string {
     ".png": "image/png",
     ".webp": "image/webp",
     ".gif": "image/gif",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
     ".pdf": "application/pdf",
   };
   return types[ext.toLowerCase()] || "application/octet-stream";

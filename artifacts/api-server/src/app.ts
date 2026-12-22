@@ -50,9 +50,9 @@ const SOUNDS_PATH = resolvePublic("public/sounds");
 console.log("[static] uploads:", UPLOADS_PATH, "sounds:", SOUNDS_PATH);
 
 // Arquivos enviados por usuários nunca podem rodar como página no domínio da API/admin.
-const INLINE_UPLOAD_TYPES = /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/;
+const INLINE_UPLOAD_TYPES = /^(image\/(jpeg|png|webp|gif|heic|heif)|application\/pdf)$/;
 const UPLOAD_TYPES: Record<string, string> = {
-  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".pdf": "application/pdf",
+  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".heic": "image/heic", ".heif": "image/heif", ".pdf": "application/pdf",
 };
 function setUploadHeaders(res: Response, contentType: string) {
   res.setHeader("X-Content-Type-Options", "nosniff");
