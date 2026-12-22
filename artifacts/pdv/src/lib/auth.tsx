@@ -34,6 +34,17 @@ interface AuthState {
 const AuthContext = createContext<AuthState | undefined>(undefined);
 const STORAGE_KEY = "@pdv_auth";
 
+// A API recusa o token do PDV depois de 7 dias; ao expirar, volta para o login.
+const PDV_TOKEN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+function pdvTokenExpirado(token: string): boolean {
+  try {
+    const issuedAt = Number(atob(token).split(":")[2]);
+    return !issuedAt || Date.now() - issuedAt > PDV_TOKEN_MAX_AGE_MS;
+  } catch {
+    return true;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [empresa, setEmpresa] = useState<AuthEmpresa | null>(null);
@@ -46,6 +57,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Refresh empresa data from server to pick up module changes made by admin
   const refreshEmpresa = useCallback(async (currentToken: string) => {
+    if (pdvTokenExpirado(currentToken)) {
+      setUser(null);
+      setEmpresa(null);
+      setToken(null);
+      localStorage.removeItem(STORAGE_KEY);
+      return;
+    }
     try {
       const res = await fetch("/api/pdv/me", {
         headers: { Authorization: `Bearer ${currentToken}` },
@@ -111,6 +129,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const { user: u, empresa: e, token: t } = JSON.parse(saved);
+        if (!t || pdvTokenExpirado(t)) {
+          localStorage.removeItem(STORAGE_KEY);
+          setIsLoading(false);
+          return;
+        }
         setUser(u);
         setEmpresa(e);
         setToken(t);
