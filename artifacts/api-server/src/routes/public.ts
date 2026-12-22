@@ -193,6 +193,65 @@ router.get("/viagens/rotas", async (req, res) => {
   }
 });
 
+// ── GET /api/public/viagens/proximas?empresa_id=&destino= ─────────────────
+router.get("/viagens/proximas", async (req, res) => {
+  try {
+    const { empresa_id, destino } = req.query;
+    let filter = "";
+    if (empresa_id) filter += ` AND vh.empresa_id = ${Number(empresa_id)}`;
+    if (destino) filter += ` AND LOWER(vr.destino) LIKE LOWER('%${String(destino).replace(/'/g,"''")}%')`;
+    const rows = await db.execute(`
+      SELECT
+        vh.id, vh.rota_id, vh.data_partida, vh.hora_partida, vh.hora_chegada,
+        vh.vagas_total, vh.vagas_ocupadas, vh.preco, vh.veiculo,
+        (vh.vagas_total - vh.vagas_ocupadas) as vagas_livres,
+        vr.origem, vr.destino, vr.duracao_minutos, vr.tipo,
+        e.nome as empresa_nome, e.id as empresa_id
+      FROM viagens_horarios vh
+      INNER JOIN viagens_rotas vr ON vr.id = vh.rota_id AND vr.ativo = true
+      INNER JOIN empresas e ON e.id = vh.empresa_id
+        AND e.ativo = true
+        AND e.modulos_ativos::text LIKE '%passagens%'
+      WHERE vh.ativo = true
+        AND vh.data_partida >= CURRENT_DATE
+        AND vh.vagas_ocupadas < vh.vagas_total ${filter}
+      ORDER BY vh.data_partida, vh.hora_partida
+      LIMIT 10
+    `);
+    return res.json(rows.rows.map((r: any) => ({
+      ...r,
+      preco: Number(r.preco ?? 0),
+      vagas_livres: Number(r.vagas_livres ?? 0),
+      vagas_total: Number(r.vagas_total ?? 0),
+      vagas_ocupadas: Number(r.vagas_ocupadas ?? 0),
+    })));
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
+// ── GET /api/public/viagens/horarios/:id/assentos ─────────────────────────
+router.get("/viagens/horarios/:id/assentos", async (req, res) => {
+  try {
+    const horarioId = Number(req.params.id);
+    if (!horarioId) return res.status(400).json({ error: "invalid_id" });
+    const h = await db.execute(`SELECT vagas_total FROM viagens_horarios WHERE id = ${horarioId} AND ativo = true`);
+    if (!h.rows[0]) return res.status(404).json({ error: "not_found" });
+    const ocupados = await db.execute(`
+      SELECT DISTINCT TRIM(assento) AS assento FROM viagens_passagens
+      WHERE horario_id = ${horarioId} AND status <> 'cancelado' AND assento IS NOT NULL AND TRIM(assento) <> ''
+    `);
+    return res.json({
+      vagas_total: Number((h.rows[0] as any).vagas_total ?? 0),
+      ocupados: ocupados.rows.map((r: any) => String(r.assento)),
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
 // ── GET /api/public/viagens/horarios?rota_id=X ────────────────────────────
 router.get("/viagens/horarios", async (req, res) => {
   try {
