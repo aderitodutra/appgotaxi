@@ -38,8 +38,8 @@ function diaAgenda(offset: number) {
   return d;
 }
 
-function horarioPassou(offset: number, h: string) {
-  if (offset !== 0) return false;
+function horarioPassou(dia: number, h: string) {
+  if (dia !== diaAgenda(0).getTime()) return false;
   const [hora, minuto] = h.split(":").map(Number);
   const agora = new Date();
   return hora * 60 + minuto <= agora.getHours() * 60 + agora.getMinutes() + 30;
@@ -75,7 +75,7 @@ export default function ClienteServicos() {
   const [profSel, setProfSel] = useState<Prestador | null>(null);
   const [servicoSel, setServicoSel] = useState<Catalogo | null>(null);
   const [horarioSel, setHorarioSel] = useState<string | null>(null);
-  const [diaSel, setDiaSel] = useState(1);
+  const [diaSel, setDiaSel] = useState(() => diaAgenda(1).getTime());
   const [agendado, setAgendado] = useState(false);
   const [loading, setLoading] = useState(false);
   const [agendamentoId, setAgendamentoId] = useState<number | null>(null);
@@ -139,7 +139,7 @@ export default function ClienteServicos() {
         if (!preparo.ok) return;
         appPaymentToken = preparo.paymentToken;
       }
-      const dataAgenda = diaAgenda(diaSel);
+      const dataAgenda = new Date(diaSel);
       const [hora, minuto] = horarioSel.split(":").map(Number);
       dataAgenda.setHours(hora, minuto, 0, 0);
       const body = {
@@ -181,7 +181,7 @@ export default function ClienteServicos() {
 
   if (agendado) {
     const dataExibida = (() => {
-      const amanha = diaAgenda(diaSel);
+      const amanha = new Date(diaSel);
       return `${amanha.getDate().toString().padStart(2,"0")}/${(amanha.getMonth()+1).toString().padStart(2,"0")}/${amanha.getFullYear()}`;
     })();
     return (
@@ -332,9 +332,9 @@ export default function ClienteServicos() {
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, marginBottom: 20 }}>
                   {Array.from({ length: 14 }, (_, i) => i).map(i => {
                     const d = diaAgenda(i);
-                    const sel = diaSel === i;
+                    const sel = diaSel === d.getTime();
                     return (
-                      <Pressable key={i} onPress={() => { setDiaSel(i); if (horarioSel && horarioPassou(i, horarioSel)) setHorarioSel(null); }}
+                      <Pressable key={i} onPress={() => { setDiaSel(d.getTime()); if (horarioSel && horarioPassou(d.getTime(), horarioSel)) setHorarioSel(null); }}
                         style={[styles.horarioBtn, { alignItems: "center", backgroundColor: sel ? corEmpresa : colors.card, borderColor: sel ? corEmpresa : colors.border }]}>
                         <Text style={[styles.horarioText, { color: sel ? "#fff" : colors.textMuted, fontFamily: "Inter_400Regular", fontSize: 12 }]}>
                           {i === 0 ? "Hoje" : i === 1 ? "Amanhã" : DIAS_SEMANA[d.getDay()]}
