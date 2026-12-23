@@ -656,6 +656,23 @@ router.post("/foto", (req: Request, res: Response) => {
 });
 
 // ── Admin: PATCH /admin/:id/genero ──
+// ── Admin: PATCH /admin/:id/pin — redefinir PIN de acesso ──
+router.patch("/admin/:id/pin", requireAdmin, async (req: Request, res: Response) => {
+  await ensureTable();
+  const id = parseInt(String(req.params.id));
+  const pin = String(req.body?.pin ?? "").trim();
+  if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: "ID inválido" });
+  if (!/^\d{4,8}$/.test(pin)) return res.status(400).json({ error: "O PIN deve ter de 4 a 8 números." });
+  try {
+    const r = await db.execute(sql`UPDATE motoristas_app SET senha_pin = ${pin}, atualizado_em = NOW() WHERE id = ${id} RETURNING id`);
+    if (!r.rows.length) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error("admin pin error:", e);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
 router.patch("/admin/:id/genero", requireAdmin, async (req: Request, res: Response) => {
   await ensureTable();
   await ensureViagemSchema();

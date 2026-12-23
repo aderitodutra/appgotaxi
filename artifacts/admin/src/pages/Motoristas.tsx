@@ -305,6 +305,23 @@ export default function Motoristas() {
     setUpdatingId(null);
   };
 
+  const handlePin = async (m: Motorista) => {
+    const pin = window.prompt(`Novo PIN de acesso para ${m.nome} (4 a 8 números):`);
+    if (pin === null) return;
+    if (!/^\d{4,8}$/.test(pin.trim())) { alert("O PIN deve ter de 4 a 8 números."); return; }
+    try {
+      const res = await fetch(`${API}/motorista-app/admin/${m.id}/pin`, {
+        method: "PATCH", headers,
+        body: JSON.stringify({ pin: pin.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(`Não foi possível redefinir o PIN: ${data.error || res.statusText}`); return; }
+      alert(`PIN de ${m.nome} redefinido. Informe o novo PIN ao motorista.`);
+    } catch (_) {
+      alert("Falha de conexão.");
+    }
+  };
+
   const handleGenero = async (id: number, genero: string) => {
     if (!genero) return;
     try {
@@ -523,6 +540,11 @@ export default function Motoristas() {
                           Reativar
                         </button>
                       )}
+                      <button onClick={() => handlePin(m)} disabled={isUpdating}
+                        title="Definir um novo PIN de acesso"
+                        className="px-3 py-1.5 text-xs rounded-lg font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors disabled:opacity-50">
+                        🔑 Redefinir PIN
+                      </button>
                       <button onClick={() => handleDelete(m)} disabled={isUpdating}
                         title="Excluir motorista permanentemente"
                         className="px-3 py-1.5 text-xs rounded-lg font-semibold bg-red-600/10 text-red-600 hover:bg-red-600/20 transition-colors border border-red-200 disabled:opacity-50">
