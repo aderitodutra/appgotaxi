@@ -95,6 +95,7 @@ router.patch("/reservas/:id/status", async (req, res) => {
         tipoEvento: "reserva_passagem",
         referenciaId: reserva.id,
         descricao: `Reserva de passagem #${reserva.id}`,
+        empresaId,
       });
     }
 

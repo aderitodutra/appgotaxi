@@ -363,6 +363,7 @@ router.patch("/pedidos/:id/status", async (req, res) => {
           origemEvento: "pedidos_pdv",
           referenciaId: Number(pedido.id),
           descricao: `Pedido ${pedido.modulo} #${pedido.id}`,
+          empresaId,
         });
       }
     }
@@ -2010,6 +2011,7 @@ router.post("/viagens/passagens", async (req, res) => {
         origemEvento: "viagens_passagens",
         referenciaId: Number(passagem.id),
         descricao: `Passagem PDV #${passagem.id}`,
+        empresaId,
       });
     }
     return res.status(201).json(passagem);
@@ -2063,6 +2065,7 @@ router.put("/viagens/passagens/:id", async (req, res) => {
         origemEvento: "viagens_passagens",
         referenciaId: Number(passagem.id),
         descricao: `Passagem PDV #${passagem.id}`,
+        empresaId,
       });
     }
     return res.json(passagem);
@@ -2396,6 +2399,7 @@ router.post("/viagens/caronas/:id/reservas", async (req, res) => {
         origemEvento: "carona_reservas",
         referenciaId: Number(reserva.id),
         descricao: `Reserva de carona #${reserva.id}`,
+        empresaId,
       });
     }
     return res.json(reserva);
@@ -2435,6 +2439,7 @@ router.patch("/viagens/caronas/:id/reservas/:rid/status", async (req, res) => {
         origemEvento: "carona_reservas",
         referenciaId: Number(reserva.id),
         descricao: `Reserva de carona #${reserva.id}`,
+        empresaId,
       });
     }
     return res.json({ ok: true });

@@ -190,6 +190,7 @@ router.post("/passagens", async (req, res) => {
         tipoEvento: "passagem",
         referenciaId: Number(passagemId),
         descricao: `Passagem #${passagemId}`,
+        empresaId: Number(empresaId) || null,
       });
     } catch (commErr) {
       console.error("[cliente/passagens] comissão erro:", commErr);

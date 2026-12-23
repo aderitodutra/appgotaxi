@@ -112,6 +112,7 @@ router.patch("/pedidos/:id/status", async (req, res) => {
         origemEvento: "pedidos",
         referenciaId: pedido.id,
         descricao: `Pedido ecommerce #${pedido.id}`,
+        empresaId,
       });
     }
 

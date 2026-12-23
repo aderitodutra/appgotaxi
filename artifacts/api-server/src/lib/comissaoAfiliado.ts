@@ -1,6 +1,7 @@
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { normalizarTelefone, telefoneNormalizadoSql } from "./telefone";
+import { pctApp } from "./divisaoCarteira";
 
 export function decodeClienteToken(token: string | undefined | null): number | null {
   if (!token) return null;
@@ -109,30 +110,148 @@ export interface GerarComissaoOpts {
   origemEvento?: string;
   referenciaId?: number | null;
   descricao?: string | null;
+  /** Empresa que vendeu: gera comissão para quem indicou a empresa. */
+  empresaId?: number | null;
+  /** Motorista/entregador que fez o serviço: gera comissão para quem o indicou. */
+  motoristaId?: number | null;
+}
+
+/** Percentual que a GoTaxi fica da venda: do motorista, da empresa ou o padrão da plataforma. */
+async function percentualLucroApp(empresaId?: number | null, motoristaId?: number | null): Promise<number> {
+  if (motoristaId) {
+    const m = (await db.execute(sql`SELECT percentual_repasse FROM motoristas_app WHERE id = ${motoristaId} LIMIT 1`)).rows as any[];
+    return pctApp(m[0]?.percentual_repasse);
+  }
+  if (empresaId) {
+    const e = (await db.execute(sql`SELECT taxa_app FROM empresas WHERE id = ${empresaId} LIMIT 1`)).rows as any[];
+    const taxa = e[0]?.taxa_app;
+    if (taxa !== null && taxa !== undefined && Number.isFinite(Number(taxa))) return Math.min(100, Math.max(0, Number(taxa)));
+  }
+  const cfg = (await db.execute(sql`SELECT taxa_repasse FROM configuracoes_plataforma LIMIT 1`).catch(() => ({ rows: [] }))).rows as any[];
+  const padrao = Number(cfg[0]?.taxa_repasse);
+  return Number.isFinite(padrao) && padrao > 0 ? Math.min(100, padrao) : 3;
+}
+
+interface RegistroComissao {
+  afiliadoId: number;
+  eventKey: string;
+  valorTransacao: number;
+  lucroApp: number;
+  tipoEvento: string;
+  referenciaId: number | null;
+  descricao: string | null;
+  indicado: { usuarioId: number | null; nome: string | null; email: string | null; tipo: string };
+}
+
+async function registrarComissao(r: RegistroComissao): Promise<void> {
+  const pctRows = (await db.execute(sql`
+    SELECT
+      COALESCE(
+        (SELECT a.percentual_comissao FROM afiliados a WHERE a.id = ${r.afiliadoId}),
+        (SELECT c.percentual_comissao FROM afiliados_config c LIMIT 1),
+        10
+      ) AS pct
+  `)).rows as any[];
+  const pct = Number(pctRows[0]?.pct ?? 10);
+  const valorComissao = Math.round(r.lucroApp * pct) / 100;
+  if (valorComissao <= 0) return;
+
+  await db.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${r.eventKey}, 0))`);
+
+    if (r.referenciaId != null) {
+      const existing = (await tx.execute(sql`
+        SELECT id FROM afiliado_comissoes WHERE event_key = ${r.eventKey} LIMIT 1
+      `)).rows as any[];
+      if (existing.length) return;
+    }
+
+    const ind = r.indicado;
+    let indicado = (ind.usuarioId != null
+      ? await tx.execute(sql`
+          SELECT id FROM afiliado_indicacoes
+          WHERE afiliado_id = ${r.afiliadoId}
+            AND (
+              usuario_indicado_id = ${ind.usuarioId}
+              OR (${ind.email} IS NOT NULL AND LOWER(email_indicado) = LOWER(${ind.email}))
+            )
+          ORDER BY id DESC LIMIT 1`)
+      : await tx.execute(sql`
+          SELECT id FROM afiliado_indicacoes
+          WHERE afiliado_id = ${r.afiliadoId} AND usuario_indicado_id IS NULL
+            AND (
+              (${ind.email} IS NOT NULL AND LOWER(email_indicado) = LOWER(${ind.email}))
+              OR LOWER(TRIM(nome_indicado)) = LOWER(TRIM(${ind.nome ?? ""}))
+            )
+          ORDER BY id DESC LIMIT 1`)
+    ).rows as any[];
+
+    if (!indicado.length) {
+      indicado = (await tx.execute(sql`
+        INSERT INTO afiliado_indicacoes
+          (afiliado_id, usuario_indicado_id, nome_indicado, email_indicado, tipo_indicado, status)
+        VALUES
+          (${r.afiliadoId}, ${ind.usuarioId}, ${ind.nome}, ${ind.email}, ${ind.tipo}, 'ativo')
+        RETURNING id
+      `)).rows as any[];
+      await tx.execute(sql`
+        UPDATE afiliados SET total_indicados = total_indicados + 1 WHERE id = ${r.afiliadoId}
+      `);
+    }
+
+    await tx.execute(sql`
+      INSERT INTO afiliado_comissoes
+        (afiliado_id, indicado_id, tipo_evento, valor_transacao, percentual,
+         valor_comissao, status, referencia_id, descricao, event_key)
+      VALUES
+        (${r.afiliadoId}, ${indicado[0].id}, ${r.tipoEvento}, ${r.valorTransacao}, ${pct},
+         ${valorComissao}, 'aprovado', ${r.referenciaId}, ${r.descricao},
+         ${r.referenciaId != null ? r.eventKey : null})
+    `);
+
+    await tx.execute(sql`
+      UPDATE afiliados SET
+        saldo = saldo + ${valorComissao},
+        total_ganhos = total_ganhos + ${valorComissao},
+        total_comissoes = total_comissoes + 1
+      WHERE id = ${r.afiliadoId}
+    `);
+  });
 }
 
 /**
- * Generate an affiliate commission record when a logged-in customer completes
- * a purchase/booking. Safe to call from any order endpoint - never throws.
+ * Gera a comissão de afiliado de uma venda/serviço finalizado. Nunca lança erro.
  *
- * Looks up the customer's `indicado_por` referral code, resolves it to an
- * affiliate (auto-creating one from usuarios/motoristas_app codigo_referral if
- * needed), reads the percentual_comissao (per-affiliate or global default),
- * and inserts a pending commission row in afiliado_comissoes.
+ * A comissão é o percentual do afiliado (afiliados.percentual_comissao ou o
+ * padrão do Super Admin) sobre o LUCRO da GoTaxi na venda, não sobre o valor
+ * total. Ex.: venda de R$ 100, GoTaxi fica com 3% = R$ 3,00, afiliado com 10%
+ * recebe R$ 0,30.
  *
- * Skips silently when:
- *  - customer is unknown
- *  - customer has no referral
- *  - referral code does not resolve
- *  - the customer is the affiliate themselves (self-referral)
- *  - valor <= 0
+ * Recebe comissão quem indicou:
+ *  - o cliente que comprou (usuarios.indicado_por);
+ *  - a empresa que vendeu (empresas.indicado_por), quando `empresaId` é informado;
+ *  - o motorista/entregador que fez o serviço (motoristas_app.indicado_por),
+ *    quando `motoristaId` é informado.
  */
 export async function gerarComissaoCliente(opts: GerarComissaoOpts): Promise<void> {
-  try {
-    const { valor, tipoEvento, origemEvento, referenciaId, descricao } = opts;
-    const valorNum = Number(valor || 0);
-    if (valorNum <= 0) return;
+  const { valor, tipoEvento, origemEvento, descricao } = opts;
+  const referenciaId = opts.referenciaId ?? null;
+  const valorNum = Number(valor || 0);
+  if (valorNum <= 0) return;
 
+  let lucroApp = 0;
+  try {
+    const pctLucro = await percentualLucroApp(opts.empresaId, opts.motoristaId);
+    lucroApp = Math.round(valorNum * pctLucro) / 100;
+  } catch (err) {
+    console.error("[comissaoAfiliado] lucro erro:", err);
+    return;
+  }
+  if (lucroApp <= 0) return;
+  const origem = origemEvento || tipoEvento;
+
+  // Cliente indicado
+  try {
     const u = (await db.execute(sql`
       SELECT id, indicado_por, nome, email FROM usuarios
       WHERE
@@ -153,81 +272,64 @@ export async function gerarComissaoCliente(opts: GerarComissaoOpts): Promise<voi
     `)).rows as any[];
     const usuarioId = Number(u[0]?.id || 0);
     const codigo = u[0]?.indicado_por;
-    if (!usuarioId || !codigo) return;
-
-    const afi = await resolveAfiliadoByCode(String(codigo));
-    if (!afi) return;
-    if (afi.ownerUsuarioId === usuarioId) return;
-
-    const pctRows = (await db.execute(sql`
-      SELECT
-        COALESCE(
-          (SELECT a.percentual_comissao FROM afiliados a WHERE a.id = ${afi.afiliadoId}),
-          (SELECT c.percentual_comissao FROM afiliados_config c LIMIT 1),
-          10
-        ) AS pct
-    `)).rows as any[];
-    const pct = Number(pctRows[0]?.pct ?? 10);
-    const valorComissao = Math.round(valorNum * pct) / 100;
-    if (valorComissao <= 0) return;
-
-    await db.transaction(async tx => {
-      const eventKey = `${afi.afiliadoId}:${origemEvento || tipoEvento}:${tipoEvento}:${referenciaId ?? `user-${usuarioId}`}`;
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${eventKey}, 0))`);
-
-      if (referenciaId != null) {
-        const existing = (await tx.execute(sql`
-          SELECT id FROM afiliado_comissoes
-          WHERE event_key = ${eventKey}
-          LIMIT 1
-        `)).rows as any[];
-        if (existing.length) return;
+    if (usuarioId && codigo) {
+      const afi = await resolveAfiliadoByCode(String(codigo));
+      if (afi && afi.ownerUsuarioId !== usuarioId) {
+        await registrarComissao({
+          afiliadoId: afi.afiliadoId,
+          eventKey: `${afi.afiliadoId}:${origem}:${tipoEvento}:${referenciaId ?? `user-${usuarioId}`}`,
+          valorTransacao: valorNum, lucroApp, tipoEvento, referenciaId, descricao: descricao ?? null,
+          indicado: { usuarioId, nome: u[0]?.nome ?? null, email: u[0]?.email ?? null, tipo: "usuario" },
+        });
       }
-
-      let indicado = (await tx.execute(sql`
-        SELECT id FROM afiliado_indicacoes
-        WHERE afiliado_id = ${afi.afiliadoId}
-          AND (
-            usuario_indicado_id = ${usuarioId}
-            OR (${u[0]?.email ?? null} IS NOT NULL AND LOWER(email_indicado) = LOWER(${u[0]?.email ?? null}))
-          )
-        ORDER BY id DESC
-        LIMIT 1
-      `)).rows as any[];
-
-      if (!indicado.length) {
-        indicado = (await tx.execute(sql`
-          INSERT INTO afiliado_indicacoes
-            (afiliado_id, usuario_indicado_id, nome_indicado, email_indicado, tipo_indicado, status)
-          VALUES
-            (${afi.afiliadoId}, ${usuarioId}, ${u[0]?.nome ?? null}, ${u[0]?.email ?? null}, 'usuario', 'ativo')
-          RETURNING id
-        `)).rows as any[];
-        await tx.execute(sql`
-          UPDATE afiliados SET total_indicados = total_indicados + 1
-          WHERE id = ${afi.afiliadoId}
-        `);
-      }
-
-      await tx.execute(sql`
-        INSERT INTO afiliado_comissoes
-          (afiliado_id, indicado_id, tipo_evento, valor_transacao, percentual,
-           valor_comissao, status, referencia_id, descricao, event_key)
-        VALUES
-          (${afi.afiliadoId}, ${indicado[0].id}, ${tipoEvento}, ${valorNum}, ${pct},
-           ${valorComissao}, 'aprovado', ${referenciaId ?? null}, ${descricao ?? null},
-           ${referenciaId != null ? eventKey : null})
-      `);
-
-      await tx.execute(sql`
-        UPDATE afiliados SET
-          saldo = saldo + ${valorComissao},
-          total_ganhos = total_ganhos + ${valorComissao},
-          total_comissoes = total_comissoes + 1
-        WHERE id = ${afi.afiliadoId}
-      `);
-    });
+    }
   } catch (err) {
-    console.error("[comissaoAfiliado] erro:", err);
+    console.error("[comissaoAfiliado] cliente erro:", err);
+  }
+
+  if (referenciaId == null) return;
+
+  // Empresa indicada
+  if (opts.empresaId) {
+    try {
+      const e = (await db.execute(sql`
+        SELECT id, nome, email, indicado_por FROM empresas WHERE id = ${opts.empresaId} LIMIT 1
+      `)).rows as any[];
+      const codigo = e[0]?.indicado_por;
+      const afi = codigo ? await resolveAfiliadoByCode(String(codigo)) : null;
+      if (afi) {
+        await registrarComissao({
+          afiliadoId: afi.afiliadoId,
+          eventKey: `${afi.afiliadoId}:empresa-${opts.empresaId}:${origem}:${tipoEvento}:${referenciaId}`,
+          valorTransacao: valorNum, lucroApp, tipoEvento, referenciaId,
+          descricao: `${descricao ?? tipoEvento} · empresa indicada ${e[0]?.nome ?? ""}`.trim(),
+          indicado: { usuarioId: null, nome: e[0]?.nome ?? null, email: e[0]?.email ?? null, tipo: "empresa" },
+        });
+      }
+    } catch (err) {
+      console.error("[comissaoAfiliado] empresa erro:", err);
+    }
+  }
+
+  // Motorista/entregador indicado
+  if (opts.motoristaId) {
+    try {
+      const m = (await db.execute(sql`
+        SELECT id, nome, email, indicado_por, tipo_profissional FROM motoristas_app WHERE id = ${opts.motoristaId} LIMIT 1
+      `)).rows as any[];
+      const codigo = m[0]?.indicado_por;
+      const afi = codigo ? await resolveAfiliadoByCode(String(codigo)) : null;
+      if (afi) {
+        await registrarComissao({
+          afiliadoId: afi.afiliadoId,
+          eventKey: `${afi.afiliadoId}:motorista-${opts.motoristaId}:${origem}:${tipoEvento}:${referenciaId}`,
+          valorTransacao: valorNum, lucroApp, tipoEvento, referenciaId,
+          descricao: `${descricao ?? tipoEvento} · ${m[0]?.tipo_profissional || "motorista"} indicado ${m[0]?.nome ?? ""}`.trim(),
+          indicado: { usuarioId: null, nome: m[0]?.nome ?? null, email: m[0]?.email ?? null, tipo: m[0]?.tipo_profissional || "motorista" },
+        });
+      }
+    } catch (err) {
+      console.error("[comissaoAfiliado] motorista erro:", err);
+    }
   }
 }
