@@ -5,7 +5,8 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-const UPLOADS_ORIGIN = (import.meta.env.VITE_UPLOADS_ORIGIN || "https://gotaxi.com.br").replace(/\/$/, "")
+// Em desenvolvimento o proxy do Vite já entrega /api da API local.
+const UPLOADS_ORIGIN = import.meta.env.DEV ? "" : "https://gotaxi.com.br"
 
 /** Arquivos enviados ficam na API; o domínio do admin não os entrega. */
 export function uploadUrl(path?: string | null): string | null {
