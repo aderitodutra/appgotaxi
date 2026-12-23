@@ -1825,7 +1825,7 @@ router.post("/pdv/entrega/:id/saiu", async (req: Request, res: Response) => {
       UPDATE pedidos_pdv
       SET status = 'saiu_entrega', saiu_em = NOW(), atualizado_em = NOW()
       WHERE id = ${pedidoId} AND boy_id = ${motoristaId} AND status IN ('pronto','preparando','novo','pendente')
-      RETURNING id, modulo, cliente_nome, cliente_whatsapp, total, taxa_entrega, empresa_id
+      RETURNING id, modulo, cliente_nome, cliente_whatsapp, total, taxa_entrega
     `));
     if (!r.rows.length) return res.status(404).json({ error: "not_found_or_not_yours" });
     // Keep entregas_solicitadas in sync (em_andamento = heading to destination)
@@ -1850,7 +1850,7 @@ router.post("/pdv/entrega/:id/entregue", async (req: Request, res: Response) => 
       UPDATE pedidos_pdv
       SET status = 'entregue', entregue_em = NOW(), atualizado_em = NOW()
       WHERE id = ${pedidoId} AND boy_id = ${motoristaId} AND status NOT IN ('entregue','cancelado')
-      RETURNING id, modulo, cliente_nome, cliente_whatsapp, total, taxa_entrega, empresa_id
+      RETURNING id, modulo, cliente_nome, cliente_whatsapp, total, taxa_entrega
     `));
     if (!r.rows.length) return res.status(404).json({ error: "not_found_or_not_yours" });
     // Finalize the linked entregas_solicitadas record so it no longer appears as active
@@ -1872,7 +1872,7 @@ router.post("/pdv/entrega/:id/entregue", async (req: Request, res: Response) => 
     try {
       if (pedido.modulo !== "ecommerce") {
         const cliente = await resolveClienteComissao(null, null, pedido.cliente_whatsapp);
-        await gerarComissaoCliente({ usuarioId: cliente?.id ?? null, usuarioEmail: cliente?.email, usuarioTelefone: cliente?.telefone, valor: Number(pedido.total || pedido.taxa_entrega || 0), tipoEvento: pedido.modulo === "food" ? "pedido_food" : "pedido_pdv", origemEvento: "pedidos_pdv", referenciaId: pedidoId, descricao: `Pedido delivery #${pedidoId}`, empresaId: Number(pedido.empresa_id) || null });
+        await gerarComissaoCliente({ usuarioId: cliente?.id ?? null, usuarioEmail: cliente?.email, usuarioTelefone: cliente?.telefone, valor: Number(pedido.total || pedido.taxa_entrega || 0), tipoEvento: pedido.modulo === "food" ? "pedido_food" : "pedido_pdv", origemEvento: "pedidos_pdv", referenciaId: pedidoId, descricao: `Pedido delivery #${pedidoId}` });
       }
     } catch (commErr) { console.error("[pdv/entrega] comissão erro:", commErr); }
     return res.json({ ok: true });

@@ -233,37 +233,61 @@ async function registrarComissao(r: RegistroComissao): Promise<void> {
  *  - o motorista/entregador que fez o serviço (motoristas_app.indicado_por),
  *    quando `motoristaId` é informado.
  */
+/** Empresa ou profissional responsável pela venda, a partir do evento já usado nas chamadas. */
+async function vendedorDoEvento(tipoEvento: string, origem: string, ref: number): Promise<{ empresaId: number | null; motoristaId: number | null }> {
+  const umValor = async (q: any, col: string) => {
+    try {
+      const rows = (await db.execute(q)).rows as any[];
+      return Number(rows[0]?.[col]) || null;
+    } catch { return null; }
+  };
+  let empresaId: number | null = null;
+  let motoristaId: number | null = null;
+  if (origem === "pedidos_pdv") empresaId = await umValor(sql`SELECT empresa_id FROM pedidos_pdv WHERE id = ${ref}`, "empresa_id");
+  else if (origem === "pedidos") empresaId = await umValor(sql`SELECT empresa_id FROM pedidos WHERE id = ${ref}`, "empresa_id");
+  else if (tipoEvento === "passagem" || origem === "viagens_passagens") empresaId = await umValor(sql`SELECT empresa_id FROM viagens_passagens WHERE id = ${ref}`, "empresa_id");
+  else if (tipoEvento === "reserva_passagem") empresaId = await umValor(sql`SELECT empresa_id FROM reservas WHERE id = ${ref}`, "empresa_id");
+  else if (tipoEvento === "servico") empresaId = await umValor(sql`SELECT empresa_id FROM agendamentos WHERE id = ${ref}`, "empresa_id");
+  else if (tipoEvento === "encomenda") empresaId = await umValor(sql`SELECT empresa_id FROM encomendas WHERE id = ${ref}`, "empresa_id");
+  else if (origem === "carona_reservas") empresaId = await umValor(sql`SELECT c.empresa_id FROM carona_reservas r JOIN caronas c ON c.id = r.carona_id WHERE r.id = ${ref}`, "empresa_id");
+  else if (tipoEvento === "corrida") motoristaId = await umValor(sql`SELECT motorista_id FROM corridas_solicitadas WHERE corrida_id = ${ref} AND status = 'finalizada' ORDER BY id DESC LIMIT 1`, "motorista_id");
+  else if (tipoEvento === "entrega") motoristaId = await umValor(sql`SELECT profissional_id FROM entregas_solicitadas WHERE entrega_id = ${ref} AND status = 'finalizada' ORDER BY id DESC LIMIT 1`, "profissional_id");
+  return { empresaId, motoristaId };
+}
+
 export async function gerarComissaoCliente(opts: GerarComissaoOpts): Promise<void> {
   const { valor, tipoEvento, origemEvento, descricao } = opts;
   const referenciaId = opts.referenciaId ?? null;
   const valorNum = Number(valor || 0);
-  if (valorNum <= 0) return;
+  if (valorNum <= 0 || referenciaId == null) return;
+  const origem = origemEvento || tipoEvento;
 
   let lucroApp = 0;
+  let empresaId: number | null = opts.empresaId ?? null;
+  let motoristaId: number | null = opts.motoristaId ?? null;
   try {
-    const pctLucro = await percentualLucroApp(opts.empresaId, opts.motoristaId);
+    if (!empresaId && !motoristaId) ({ empresaId, motoristaId } = await vendedorDoEvento(tipoEvento, origem, referenciaId));
+    if (!empresaId && !motoristaId) return;
+    const pctLucro = await percentualLucroApp(empresaId, motoristaId);
     lucroApp = Math.round(valorNum * pctLucro) / 100;
   } catch (err) {
     console.error("[comissaoAfiliado] lucro erro:", err);
     return;
   }
   if (lucroApp <= 0) return;
-  const origem = origemEvento || tipoEvento;
-
-  if (referenciaId == null) return;
 
   // Empresa indicada
-  if (opts.empresaId) {
+  if (empresaId) {
     try {
       const e = (await db.execute(sql`
-        SELECT id, nome, email, indicado_por FROM empresas WHERE id = ${opts.empresaId} LIMIT 1
+        SELECT id, nome, email, indicado_por FROM empresas WHERE id = ${empresaId} LIMIT 1
       `)).rows as any[];
       const codigo = e[0]?.indicado_por;
       const afi = codigo ? await resolveAfiliadoByCode(String(codigo)) : null;
       if (afi) {
         await registrarComissao({
           afiliadoId: afi.afiliadoId,
-          eventKey: `${afi.afiliadoId}:empresa-${opts.empresaId}:${origem}:${tipoEvento}:${referenciaId}`,
+          eventKey: `${afi.afiliadoId}:empresa-${empresaId}:${origem}:${tipoEvento}:${referenciaId}`,
           valorTransacao: valorNum, lucroApp, tipoEvento, referenciaId,
           descricao: `${descricao ?? tipoEvento} · empresa indicada ${e[0]?.nome ?? ""}`.trim(),
           indicado: { usuarioId: null, nome: e[0]?.nome ?? null, email: e[0]?.email ?? null, tipo: "empresa" },
@@ -275,17 +299,17 @@ export async function gerarComissaoCliente(opts: GerarComissaoOpts): Promise<voi
   }
 
   // Motorista/entregador indicado
-  if (opts.motoristaId) {
+  if (motoristaId) {
     try {
       const m = (await db.execute(sql`
-        SELECT id, nome, email, indicado_por, tipo_profissional FROM motoristas_app WHERE id = ${opts.motoristaId} LIMIT 1
+        SELECT id, nome, email, indicado_por, tipo_profissional FROM motoristas_app WHERE id = ${motoristaId} LIMIT 1
       `)).rows as any[];
       const codigo = m[0]?.indicado_por;
       const afi = codigo ? await resolveAfiliadoByCode(String(codigo)) : null;
       if (afi) {
         await registrarComissao({
           afiliadoId: afi.afiliadoId,
-          eventKey: `${afi.afiliadoId}:motorista-${opts.motoristaId}:${origem}:${tipoEvento}:${referenciaId}`,
+          eventKey: `${afi.afiliadoId}:motorista-${motoristaId}:${origem}:${tipoEvento}:${referenciaId}`,
           valorTransacao: valorNum, lucroApp, tipoEvento, referenciaId,
           descricao: `${descricao ?? tipoEvento} · ${m[0]?.tipo_profissional || "motorista"} indicado ${m[0]?.nome ?? ""}`.trim(),
           indicado: { usuarioId: null, nome: m[0]?.nome ?? null, email: m[0]?.email ?? null, tipo: m[0]?.tipo_profissional || "motorista" },

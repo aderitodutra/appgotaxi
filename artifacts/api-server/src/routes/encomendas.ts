@@ -194,7 +194,6 @@ router.put("/:id", async (req, res) => {
         tipoEvento: "encomenda",
         referenciaId: encomenda.id,
         descricao: `Encomenda ${encomenda.codigo}`,
-        empresaId,
       });
     }
     return res.json(encomenda);
