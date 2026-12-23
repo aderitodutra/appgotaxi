@@ -1,6 +1,6 @@
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { normalizarTelefone, telefoneNormalizadoSql } from "./telefone";
+import { normalizarTelefone } from "./telefone";
 
 export function decodeClienteToken(token: string | undefined | null): number | null {
   if (!token) return null;
@@ -42,40 +42,57 @@ export async function resolveAfiliadoByCode(
     const ins = (await db.execute(sql`
       INSERT INTO afiliados (usuario_id, codigo, status)
       VALUES (${uid}, ${cod}, 'ativo')
-      ON CONFLICT (usuario_id) DO UPDATE SET codigo = EXCLUDED.codigo, status = 'ativo'
+      ON CONFLICT (usuario_id) DO UPDATE SET status = 'ativo'
       RETURNING id, usuario_id
     `)).rows as any[];
     return { afiliadoId: ins[0].id, ownerUsuarioId: ins[0].usuario_id };
   }
 
   const byMoto = (await db.execute(sql`
-    SELECT id, nome, email, telefone, senha_pin
+    SELECT id, nome, email, telefone, senha_pin, codigo_referral
     FROM motoristas_app WHERE UPPER(codigo_referral) = ${cod} AND ativo = true LIMIT 1
   `)).rows as any[];
   if (byMoto.length) {
-    const m = byMoto[0];
-    const emailShadow = (m.email || `mot${m.id}@motorista.gotaxi`).toLowerCase();
-    let shadow = (await db.execute(sql`
-      SELECT id FROM usuarios WHERE LOWER(email) = ${emailShadow} OR ${telefoneNormalizadoSql("telefone")} = ${normalizarTelefone(m.telefone)} LIMIT 1
-    `)).rows as any[];
-    if (!shadow.length) {
-      shadow = (await db.execute(sql`
-        INSERT INTO usuarios (nome, email, senha_hash, telefone, empresa_id, papel, ativo)
-        VALUES (${m.nome}, ${emailShadow}, ${String(m.senha_pin)}, ${normalizarTelefone(m.telefone)}, 1, 'cliente', true)
-        RETURNING id
-      `)).rows as any[];
-    }
+    const shadow = [await usuarioSombraMotorista(byMoto[0])];
     const uid = shadow[0].id;
     const ins = (await db.execute(sql`
       INSERT INTO afiliados (usuario_id, codigo, status)
       VALUES (${uid}, ${cod}, 'ativo')
-      ON CONFLICT (usuario_id) DO UPDATE SET codigo = EXCLUDED.codigo
+      ON CONFLICT (usuario_id) DO UPDATE SET usuario_id = EXCLUDED.usuario_id
       RETURNING id, usuario_id
     `)).rows as any[];
     return { afiliadoId: ins[0].id, ownerUsuarioId: ins[0].usuario_id };
   }
 
   return null;
+}
+
+// Conta em `usuarios` que representa o motorista no programa de afiliados.
+// Usa o afiliado que já tem o código de indicação do motorista; senão busca só pelo
+// e-mail, porque o telefone pode estar em contas de outras pessoas ou empresas.
+export async function usuarioSombraMotorista(m: any): Promise<any> {
+  if (m.codigo_referral) {
+    const dono = (await db.execute(sql`
+      SELECT u.id, u.nome, u.email, u.senha_hash, u.avatar
+      FROM afiliados a JOIN usuarios u ON u.id = a.usuario_id
+      WHERE UPPER(a.codigo) = ${String(m.codigo_referral).trim().toUpperCase()}
+      LIMIT 1
+    `)).rows as any[];
+    if (dono.length) return dono[0];
+  }
+  const emailShadow = (m.email || `mot${m.id}@motorista.gotaxi`).toLowerCase();
+  const existing = (await db.execute(sql`
+    SELECT id, nome, email, senha_hash, avatar FROM usuarios
+    WHERE LOWER(email) = ${emailShadow}
+    ORDER BY id LIMIT 1
+  `)).rows as any[];
+  if (existing.length) return existing[0];
+  const ins = (await db.execute(sql`
+    INSERT INTO usuarios (nome, email, senha_hash, telefone, empresa_id, papel, ativo)
+    VALUES (${m.nome}, ${emailShadow}, ${String(m.senha_pin)}, ${normalizarTelefone(m.telefone)}, 1, 'cliente', true)
+    RETURNING id, nome, email, senha_hash, avatar
+  `)).rows as any[];
+  return ins[0];
 }
 
 export interface GerarComissaoOpts {

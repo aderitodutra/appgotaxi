@@ -7,6 +7,7 @@ import jwt from "jsonwebtoken";
 import { normalizarTelefone, telefoneNormalizadoSql } from "../lib/telefone";
 import { ensureTreinamentoVideosTable } from "../lib/treinamentoVideos";
 import { checkAdmin } from "../lib/adminAuth";
+import { usuarioSombraMotorista } from "../lib/comissaoAfiliado";
 
 const router: IRouter = Router();
 const JWT_SECRET = process.env.JWT_SECRET || "afiliados-gotaxi-secret-2024";
@@ -41,60 +42,44 @@ router.post("/login", async (req, res) => {
     const isEmail = ident.includes("@");
     const telefoneNum = normalizarTelefone(ident);
 
-    // 1) Tenta em usuarios por email OU telefone
-    let users: any[] = [];
-    if (isEmail) {
-      users = (await db.execute(sql`
-        SELECT id, nome, email, senha_hash, avatar FROM usuarios
-        WHERE LOWER(email) = ${ident.toLowerCase()} AND ativo = true
-        LIMIT 1
-      `)).rows as any[];
-    }
-    if (!users.length && telefoneNum.length >= 8) {
-      users = (await db.execute(sql`
-        SELECT id, nome, email, senha_hash, avatar FROM usuarios
-        WHERE ${telefoneNormalizadoSql("telefone")} = ${telefoneNum} AND ativo = true
-        LIMIT 1
-      `)).rows as any[];
-    }
+    // 1) usuarios por email OU telefone — confere a senha de cada conta encontrada
+    const candidatos = (await db.execute(sql`
+      SELECT id, nome, email, senha_hash, avatar FROM usuarios
+      WHERE ativo = true AND (
+        ${isEmail ? ident.toLowerCase() : null}::text IS NOT NULL AND LOWER(email) = ${isEmail ? ident.toLowerCase() : null}
+        OR ${!isEmail && telefoneNum.length >= 8 ? telefoneNum : null}::text IS NOT NULL
+           AND ${telefoneNormalizadoSql("telefone")} = ${!isEmail && telefoneNum.length >= 8 ? telefoneNum : null}
+      )
+      ORDER BY id
+    `)).rows as any[];
 
-    let user: any = null;
-    if (users.length) {
-      const candidate = users[0];
+    const validos: any[] = [];
+    for (const candidate of candidatos) {
       const hash = candidate.senha_hash || "";
       // Senhas de cliente são texto plano; senhas PDV admin são bcrypt
       const okBcrypt = hash.startsWith("$2") ? await bcrypt.compare(senha, hash).catch(() => false) : false;
-      const okPlain = hash === senha;
-      if (okBcrypt || okPlain) user = candidate;
+      if (okBcrypt || hash === senha) validos.push(candidate);
     }
+    if (validos.length > 1) {
+      return res.status(409).json({ error: isEmail
+        ? "Este e-mail está em mais de uma conta com a mesma senha. Fale com o suporte."
+        : "Este telefone está em mais de uma conta. Entre com o e-mail da conta." });
+    }
+    let user: any = validos[0] ?? null;
 
-    // 2) Fallback: motoristas_app por telefone + senha_pin
-    if (!user && telefoneNum.length >= 8) {
+    // 2) Fallback: motoristas_app por telefone (ou e-mail) + senha_pin
+    if (!user && (isEmail || telefoneNum.length >= 8)) {
       const motoRows = (await db.execute(sql`
-        SELECT id, nome, email, telefone, senha_pin
+        SELECT id, nome, email, telefone, senha_pin, codigo_referral
         FROM motoristas_app
-        WHERE ${telefoneNormalizadoSql("telefone")} = ${telefoneNum} AND ativo = true
-        LIMIT 1
+        WHERE ativo = true AND (
+          ${isEmail ? ident.toLowerCase() : null}::text IS NOT NULL AND LOWER(email) = ${isEmail ? ident.toLowerCase() : null}
+          OR ${!isEmail ? telefoneNum : null}::text IS NOT NULL
+             AND ${telefoneNormalizadoSql("telefone")} = ${!isEmail ? telefoneNum : null}
+        )
       `)).rows as any[];
-      if (motoRows.length && String(motoRows[0].senha_pin) === String(senha)) {
-        const moto = motoRows[0];
-        const emailShadow = (moto.email || `mot${moto.id}@motorista.gotaxi`).toLowerCase();
-        const existing = (await db.execute(sql`
-          SELECT id, nome, email, senha_hash, avatar FROM usuarios
-          WHERE LOWER(email) = ${emailShadow} OR ${telefoneNormalizadoSql("telefone")} = ${normalizarTelefone(moto.telefone)}
-          LIMIT 1
-        `)).rows as any[];
-        if (existing.length) {
-          user = existing[0];
-        } else {
-          const ins = (await db.execute(sql`
-            INSERT INTO usuarios (nome, email, senha_hash, telefone, empresa_id, papel, ativo)
-            VALUES (${moto.nome}, ${emailShadow}, ${String(moto.senha_pin)}, ${normalizarTelefone(moto.telefone)}, 1, 'cliente', true)
-            RETURNING id, nome, email, senha_hash, avatar
-          `)).rows as any[];
-          user = ins[0];
-        }
-      }
+      const moto = motoRows.find(m => String(m.senha_pin) === String(senha));
+      if (moto) user = await usuarioSombraMotorista(moto);
     }
 
     if (!user) return res.status(401).json({ error: "Usuário ou senha inválidos" });
@@ -609,7 +594,7 @@ router.post("/cadastrar-indicado", async (req, res) => {
         const ins = (await db.execute(sql`
           INSERT INTO afiliados (usuario_id, codigo)
           VALUES (${u.id}, ${cod})
-          ON CONFLICT (usuario_id) DO UPDATE SET codigo = EXCLUDED.codigo
+          ON CONFLICT (usuario_id) DO UPDATE SET usuario_id = EXCLUDED.usuario_id
           RETURNING id
         `)).rows as any[];
         afiliadoId = ins[0].id;
@@ -617,27 +602,16 @@ router.post("/cadastrar-indicado", async (req, res) => {
       } else {
         // Tenta a partir de motoristas_app.codigo_referral → cria shadow user + afiliado
         const mRows = (await db.execute(sql`
-          SELECT id, nome, email, telefone, senha_pin
+          SELECT id, nome, email, telefone, senha_pin, codigo_referral
           FROM motoristas_app WHERE UPPER(codigo_referral) = ${cod} AND ativo = true LIMIT 1
         `)).rows as any[];
         if (mRows.length) {
-          const m = mRows[0];
-          const emailShadow = (m.email || `mot${m.id}@motorista.gotaxi`).toLowerCase();
-          let shadow = (await db.execute(sql`
-            SELECT id, nome FROM usuarios WHERE LOWER(email) = ${emailShadow} OR ${telefoneNormalizadoSql("telefone")} = ${normalizarTelefone(m.telefone)} LIMIT 1
-          `)).rows as any[];
-          if (!shadow.length) {
-            shadow = (await db.execute(sql`
-              INSERT INTO usuarios (nome, email, senha_hash, telefone, empresa_id, papel, ativo)
-              VALUES (${m.nome}, ${emailShadow}, ${String(m.senha_pin)}, ${normalizarTelefone(m.telefone)}, 1, 'cliente', true)
-              RETURNING id, nome
-            `)).rows as any[];
-          }
+          const shadow = [await usuarioSombraMotorista(mRows[0])];
           const uid = shadow[0].id;
           const ins = (await db.execute(sql`
             INSERT INTO afiliados (usuario_id, codigo)
             VALUES (${uid}, ${cod})
-            ON CONFLICT (usuario_id) DO UPDATE SET codigo = EXCLUDED.codigo
+            ON CONFLICT (usuario_id) DO UPDATE SET usuario_id = EXCLUDED.usuario_id
             RETURNING id
           `)).rows as any[];
           afiliadoId = ins[0].id;
