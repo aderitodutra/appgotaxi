@@ -656,6 +656,23 @@ router.post("/foto", (req: Request, res: Response) => {
 });
 
 // ── Admin: PATCH /admin/:id/genero ──
+// ── Admin: PATCH /admin/:id/pin — redefinir PIN de acesso ──
+router.patch("/admin/:id/pin", requireAdmin, async (req: Request, res: Response) => {
+  await ensureTable();
+  const id = parseInt(String(req.params.id));
+  const pin = String(req.body?.pin ?? "").trim();
+  if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: "ID inválido" });
+  if (!/^\d{4}$/.test(pin)) return res.status(400).json({ error: "O PIN deve ter exatamente 4 números." });
+  try {
+    const r = await db.execute(sql`UPDATE motoristas_app SET senha_pin = ${pin}, atualizado_em = NOW() WHERE id = ${id} RETURNING id`);
+    if (!r.rows.length) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error("admin pin error:", e);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
 router.patch("/admin/:id/genero", requireAdmin, async (req: Request, res: Response) => {
   await ensureTable();
   await ensureViagemSchema();
@@ -1427,24 +1444,30 @@ router.post("/repasse/comprovante", upload.single("file"), async (req: Request, 
 const genericUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 },
+  // A câmera de alguns Android informa tipos como "image/jpg" ou nenhum tipo;
+  // o conteúdo real do arquivo é conferido em uploadImageToGCS.
   fileFilter: (_req, file, callback) => {
-    const allowed = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
-    callback(null, allowed.includes(file.mimetype));
+    const t = String(file.mimetype || "").toLowerCase();
+    callback(null, !t || t.startsWith("image/") || t === "application/pdf" || t === "application/octet-stream");
   },
 });
 
 // ── POST /upload ────────────────────────────────────────────────────────────
-router.post("/upload", genericUpload.single("file"), async (req: Request, res: Response) => {
-  const motoristaId = getMotoristaId(req);
-  if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
-  if (!req.file) return res.status(400).json({ error: "no_file" });
-  try {
-    const url = await uploadImageToGCS(req.file.buffer, req.file.originalname, "docs");
-    return res.json({ url, filename: url.split("/").pop() });
-  } catch (err) {
-    console.error("upload error:", err);
-    return res.status(500).json({ error: "Erro ao enviar arquivo" });
-  }
+router.post("/upload", (req: Request, res: Response) => {
+  genericUpload.single("file")(req, res, async (err: any) => {
+    const motoristaId = getMotoristaId(req);
+    if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
+    if (err) return res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "O arquivo deve ter até 15 MB." : "Erro no envio do arquivo." });
+    if (!req.file) return res.status(400).json({ error: "no_file" });
+    try {
+      const url = await uploadImageToGCS(req.file.buffer, req.file.originalname, "docs");
+      return res.json({ url, filename: url.split("/").pop() });
+    } catch (e: any) {
+      if (e?.message === "unsupported_file_type") return res.status(400).json({ error: "Envie uma foto (JPG, PNG, WEBP, HEIC) ou PDF." });
+      console.error("upload error:", e);
+      return res.status(500).json({ error: "Erro ao enviar arquivo" });
+    }
+  });
 });
 
 // ── GET /admin/documentos — Motoristas ─────────────────────────────────────
