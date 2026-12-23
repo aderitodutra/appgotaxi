@@ -1785,7 +1785,7 @@ router.post("/corrida/:id/finalizar", async (req: Request, res: Response) => {
       const cliente = await resolveClienteComissao(corrida?.customer_id, null, corrida?.passageiro_telefone);
       // Corridas corporativas são comissionadas apenas quando o fluxo
       // corporativo confirma o valor final, não nesta etapa operacional.
-      if (cliente && corrida?.forma_pagamento !== "corporativo") await gerarComissaoCliente({ usuarioId: cliente.id, usuarioEmail: cliente.email, usuarioTelefone: cliente.telefone, valor: corrida?.valor, tipoEvento: "corrida", referenciaId: Number(finalized.corrida_id), descricao: `Corrida #${finalized.corrida_id}` });
+      if (corrida?.forma_pagamento !== "corporativo") await gerarComissaoCliente({ usuarioId: cliente?.id ?? null, usuarioEmail: cliente?.email, usuarioTelefone: cliente?.telefone, valor: corrida?.valor, tipoEvento: "corrida", referenciaId: Number(finalized.corrida_id), descricao: `Corrida #${finalized.corrida_id}`, motoristaId });
     } catch (commErr) { console.error("[corrida/finalizar] comissão erro:", commErr); }
     return res.json({ ok: true, valor: finalized.valor, duplicate: finalized.duplicate, paymentStatus: prePayment ? (prePayment.status === "approved" ? "pago" : "pendente") : "direto", paymentSource: finalized.payment_source, pix: prePayment?.pix ?? null });
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
@@ -1895,7 +1895,7 @@ router.post("/pdv/entrega/:id/entregue", async (req: Request, res: Response) => 
     try {
       if (pedido.modulo !== "ecommerce") {
         const cliente = await resolveClienteComissao(null, null, pedido.cliente_whatsapp);
-        if (cliente) await gerarComissaoCliente({ usuarioId: cliente.id, usuarioEmail: cliente.email, usuarioTelefone: cliente.telefone, valor: Number(pedido.total || pedido.taxa_entrega || 0), tipoEvento: pedido.modulo === "food" ? "pedido_food" : "pedido_pdv", origemEvento: "pedidos_pdv", referenciaId: pedidoId, descricao: `Pedido delivery #${pedidoId}` });
+        await gerarComissaoCliente({ usuarioId: cliente?.id ?? null, usuarioEmail: cliente?.email, usuarioTelefone: cliente?.telefone, valor: Number(pedido.total || pedido.taxa_entrega || 0), tipoEvento: pedido.modulo === "food" ? "pedido_food" : "pedido_pdv", origemEvento: "pedidos_pdv", referenciaId: pedidoId, descricao: `Pedido delivery #${pedidoId}` });
       }
     } catch (commErr) { console.error("[pdv/entrega] comissão erro:", commErr); }
     return res.json({ ok: true });
@@ -2386,7 +2386,7 @@ router.post("/entrega/:id/finalizar", async (req: Request, res: Response) => {
         FROM entregas WHERE id = ${Number(reserved.entrega_id)} LIMIT 1`);
       const entrega = clienteRows.rows[0] as any;
       const cliente = await resolveClienteComissao(entrega?.customer_id, null, entrega?.remetente_telefone);
-      if (cliente) await gerarComissaoCliente({ usuarioId: cliente.id, usuarioEmail: cliente.email, usuarioTelefone: cliente.telefone, valor: entrega?.valor, tipoEvento: "entrega", referenciaId: Number(reserved.entrega_id), descricao: `Entrega #${reserved.entrega_id}` });
+      await gerarComissaoCliente({ usuarioId: cliente?.id ?? null, usuarioEmail: cliente?.email, usuarioTelefone: cliente?.telefone, valor: entrega?.valor, tipoEvento: "entrega", referenciaId: Number(reserved.entrega_id), descricao: `Entrega #${reserved.entrega_id}`, motoristaId });
     } catch (commErr) { console.error("[entrega/finalizar] comissão erro:", commErr); }
     return res.json({ ok: true, paymentSource: source, paymentStatus: prePayment ? (prePayment.status === "approved" ? "pago" : "pendente") : "direto", pix: prePayment?.pix ?? null });
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }

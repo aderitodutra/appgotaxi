@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { calcularFinanceiro, lerPeriodo, listarDespesas } from "../lib/financeiroProfissional";
+import { lerPeriodo } from "../lib/financeiroProfissional";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
@@ -801,24 +801,36 @@ router.get("/videos", async (req, res) => {
   } catch (err) { console.error(err); res.status(500).json({ error: "server_error" }); }
 });
 
-// ── Financeiro dos motoristas/boys indicados pelo afiliado ───────────────────
-async function codigoDoAfiliado(afiliadoId: number): Promise<string | null> {
-  const r = (await db.execute(sql`SELECT codigo FROM afiliados WHERE id = ${afiliadoId}`)).rows[0] as any;
-  return r?.codigo ? String(r.codigo) : null;
-}
+// ── Financeiro: quanto cada indicado gerou de comissão para o afiliado ─────
+const COMISSAO_VALIDA = sql`ac.status NOT IN ('cancelado', 'rejeitado')`;
 
 router.get("/financeiro-indicados", async (req, res) => {
   try {
     const afiliadoId = requireAfiliado(req, res);
     if (!afiliadoId) return;
-    const codigo = await codigoDoAfiliado(afiliadoId);
-    if (!codigo) { res.json({ periodo: lerPeriodo(req.query), profissionais: [] }); return; }
     const { de, ate } = lerPeriodo(req.query);
-    const indicados = (await db.execute(sql`SELECT id, nome, tipo_profissional, cidade FROM motoristas_app
-      WHERE UPPER(TRIM(indicado_por)) = UPPER(TRIM(${codigo})) ORDER BY nome`)).rows as any[];
-    const profissionais = [];
-    for (const m of indicados) profissionais.push({ ...m, ...(await calcularFinanceiro(Number(m.id), de, ate)) });
-    res.json({ periodo: { de, ate }, profissionais });
+    const indicados = (await db.execute(sql`
+      SELECT ai.id, ai.nome_indicado AS nome, ai.tipo_indicado,
+        COUNT(ac.id)::int AS vendas,
+        COALESCE(SUM(ac.valor_transacao), 0)::float AS movimentado,
+        COALESCE(SUM(ac.valor_comissao * 100 / NULLIF(ac.percentual, 0)), 0)::float AS lucro_gotaxi,
+        COALESCE(SUM(ac.valor_comissao), 0)::float AS comissao
+      FROM afiliado_indicacoes ai
+      LEFT JOIN afiliado_comissoes ac ON ac.indicado_id = ai.id AND ac.afiliado_id = ai.afiliado_id
+        AND ${COMISSAO_VALIDA} AND ac.criado_em::date BETWEEN ${de}::date AND ${ate}::date
+      WHERE ai.afiliado_id = ${afiliadoId}
+      GROUP BY ai.id
+      ORDER BY comissao DESC, ai.nome_indicado
+    `)).rows;
+    const totais = (await db.execute(sql`
+      SELECT COALESCE(SUM(ac.valor_transacao), 0)::float AS movimentado,
+        COALESCE(SUM(ac.valor_comissao * 100 / NULLIF(ac.percentual, 0)), 0)::float AS lucro_gotaxi,
+        COALESCE(SUM(ac.valor_comissao), 0)::float AS comissao
+      FROM afiliado_comissoes ac
+      WHERE ac.afiliado_id = ${afiliadoId} AND ${COMISSAO_VALIDA}
+        AND ac.criado_em::date BETWEEN ${de}::date AND ${ate}::date
+    `)).rows[0];
+    res.json({ periodo: { de, ate }, totais, indicados });
   } catch (err) { console.error(err); res.status(500).json({ error: "server_error" }); }
 });
 
@@ -826,13 +838,20 @@ router.get("/financeiro-indicados/:id", async (req, res) => {
   try {
     const afiliadoId = requireAfiliado(req, res);
     if (!afiliadoId) return;
-    const codigo = await codigoDoAfiliado(afiliadoId);
     const id = Number(req.params.id);
-    const m = codigo ? (await db.execute(sql`SELECT id, nome, tipo_profissional FROM motoristas_app
-      WHERE id = ${id} AND UPPER(TRIM(indicado_por)) = UPPER(TRIM(${codigo}))`)).rows[0] : null;
-    if (!m) { res.status(404).json({ error: "not_found" }); return; }
     const { de, ate } = lerPeriodo(req.query);
-    res.json({ ...m, ...(await calcularFinanceiro(id, de, ate)), lista_despesas: await listarDespesas(id, de, ate) });
+    const vendas = (await db.execute(sql`
+      SELECT ac.id, ac.criado_em, ac.descricao, ac.tipo_evento, ac.status,
+        ac.valor_transacao::float AS movimentado,
+        (ac.valor_comissao * 100 / NULLIF(ac.percentual, 0))::float AS lucro_gotaxi,
+        ac.valor_comissao::float AS comissao
+      FROM afiliado_comissoes ac
+      WHERE ac.afiliado_id = ${afiliadoId} AND ac.indicado_id = ${id} AND ${COMISSAO_VALIDA}
+        AND ac.criado_em::date BETWEEN ${de}::date AND ${ate}::date
+      ORDER BY ac.criado_em DESC
+      LIMIT 200
+    `)).rows;
+    res.json({ vendas });
   } catch (err) { console.error(err); res.status(500).json({ error: "server_error" }); }
 });
 
