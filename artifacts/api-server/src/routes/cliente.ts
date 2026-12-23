@@ -538,12 +538,10 @@ router.post("/afiliados/usar-codigo", async (req, res) => {
     const { codigo, nome_indicado } = req.body;
     if (!codigo) return res.status(400).json({ error: "Código inválido" });
 
-    const afiliadoRows = (await db.execute(sql`
-      SELECT * FROM afiliados WHERE UPPER(codigo) = UPPER(${codigo}) AND status = 'ativo'
-    `)).rows as any[];
-
-    if (!afiliadoRows.length) return res.status(404).json({ error: "Código não encontrado" });
-    const afiliado = afiliadoRows[0] as any;
+    const { resolveAfiliadoByCode } = await import("../lib/comissaoAfiliado");
+    const resolvido = await resolveAfiliadoByCode(String(codigo));
+    if (!resolvido) return res.status(404).json({ error: "Código não encontrado" });
+    const afiliado = { id: resolvido.afiliadoId };
 
     const bonus = 10.00;
     await db.execute(sql`
