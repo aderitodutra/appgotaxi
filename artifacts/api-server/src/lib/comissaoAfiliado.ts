@@ -70,6 +70,7 @@ export async function resolveAfiliadoByCode(
 // Conta em `usuarios` que representa o motorista no programa de afiliados.
 // Usa o afiliado que já tem o código de indicação do motorista; senão busca só pelo
 // e-mail, porque o telefone pode estar em contas de outras pessoas ou empresas.
+// A conta nova fica sem telefone para não disputar o login de cliente com o mesmo número.
 export async function usuarioSombraMotorista(m: any): Promise<any> {
   if (m.codigo_referral) {
     const dono = (await db.execute(sql`
@@ -93,7 +94,7 @@ export async function usuarioSombraMotorista(m: any): Promise<any> {
   if (existing.length) return existing[0];
   const ins = (await db.execute(sql`
     INSERT INTO usuarios (nome, email, senha_hash, telefone, empresa_id, papel, ativo)
-    VALUES (${m.nome}, ${emailShadow}, ${String(m.senha_pin)}, ${normalizarTelefone(m.telefone)}, 1, 'cliente', true)
+    VALUES (${m.nome}, ${emailShadow}, ${String(m.senha_pin)}, NULL, 1, 'cliente', true)
     RETURNING id, nome, email, senha_hash, avatar
   `)).rows as any[];
   return ins[0];
