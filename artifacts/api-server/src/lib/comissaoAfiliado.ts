@@ -1,6 +1,6 @@
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { normalizarTelefone } from "./telefone";
+import { normalizarTelefone, telefoneNormalizadoSql } from "./telefone";
 
 export function decodeClienteToken(token: string | undefined | null): number | null {
   if (!token) return null;
@@ -76,6 +76,10 @@ export async function usuarioSombraMotorista(m: any): Promise<any> {
       SELECT u.id, u.nome, u.email, u.senha_hash, u.avatar
       FROM afiliados a JOIN usuarios u ON u.id = a.usuario_id
       WHERE UPPER(a.codigo) = ${String(m.codigo_referral).trim().toUpperCase()}
+        AND (
+          (${m.email ? String(m.email).trim().toLowerCase() : null}::text IS NOT NULL AND LOWER(u.email) = ${m.email ? String(m.email).trim().toLowerCase() : null})
+          OR ${telefoneNormalizadoSql("u.telefone")} = ${normalizarTelefone(m.telefone)}
+        )
       LIMIT 1
     `)).rows as any[];
     if (dono.length) return dono[0];
