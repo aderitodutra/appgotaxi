@@ -255,12 +255,22 @@ async function vendedorDoEvento(tipoEvento: string, origem: string, ref: number)
   return { empresaId, motoristaId };
 }
 
+/** Mesma venda pode passar por mais de uma rota (app, PDV, entregador): a chave usa a tabela de origem, não o nome do evento. */
+function fonteDoEvento(tipoEvento: string, origem: string): string {
+  if (tipoEvento === "passagem" || origem === "viagens_passagens") return "viagens_passagens";
+  if (tipoEvento === "reserva_passagem") return "reservas";
+  if (tipoEvento === "servico") return "agendamentos";
+  if (tipoEvento === "encomenda") return "encomendas";
+  return origem;
+}
+
 export async function gerarComissaoCliente(opts: GerarComissaoOpts): Promise<void> {
   const { valor, tipoEvento, origemEvento, descricao } = opts;
   const referenciaId = opts.referenciaId ?? null;
   const valorNum = Number(valor || 0);
   if (valorNum <= 0 || referenciaId == null) return;
   const origem = origemEvento || tipoEvento;
+  const fonte = fonteDoEvento(tipoEvento, origem);
 
   let lucroApp = 0;
   let empresaId: number | null = opts.empresaId ?? null;
@@ -287,7 +297,7 @@ export async function gerarComissaoCliente(opts: GerarComissaoOpts): Promise<voi
       if (afi) {
         await registrarComissao({
           afiliadoId: afi.afiliadoId,
-          eventKey: `${afi.afiliadoId}:empresa-${empresaId}:${origem}:${tipoEvento}:${referenciaId}`,
+          eventKey: `${afi.afiliadoId}:empresa-${empresaId}:${fonte}:${referenciaId}`,
           valorTransacao: valorNum, lucroApp, tipoEvento, referenciaId,
           descricao: `${descricao ?? tipoEvento} · empresa indicada ${e[0]?.nome ?? ""}`.trim(),
           indicado: { usuarioId: null, nome: e[0]?.nome ?? null, email: e[0]?.email ?? null, tipo: "empresa" },
@@ -309,7 +319,7 @@ export async function gerarComissaoCliente(opts: GerarComissaoOpts): Promise<voi
       if (afi) {
         await registrarComissao({
           afiliadoId: afi.afiliadoId,
-          eventKey: `${afi.afiliadoId}:motorista-${motoristaId}:${origem}:${tipoEvento}:${referenciaId}`,
+          eventKey: `${afi.afiliadoId}:motorista-${motoristaId}:${fonte}:${referenciaId}`,
           valorTransacao: valorNum, lucroApp, tipoEvento, referenciaId,
           descricao: `${descricao ?? tipoEvento} · ${m[0]?.tipo_profissional || "motorista"} indicado ${m[0]?.nome ?? ""}`.trim(),
           indicado: { usuarioId: null, nome: m[0]?.nome ?? null, email: m[0]?.email ?? null, tipo: m[0]?.tipo_profissional || "motorista" },
