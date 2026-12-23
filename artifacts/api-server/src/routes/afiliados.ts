@@ -167,6 +167,18 @@ router.get("/dashboard", async (req, res) => {
 //   • usuário não existe (deletado) → linha é OMITIDA
 //   • email_indicado vazio (link compartilhado mas sem cadastro ainda)
 //                                    → mantém status original (geralmente "pendente")
+// Indicado pode ser cliente, motorista/entregador ou empresa: procura o cadastro nas três tabelas.
+const cadastroIndicadoJoins = sql`
+  LEFT JOIN LATERAL (SELECT ativo FROM usuarios WHERE LOWER(email) = LOWER(ai.email_indicado) ORDER BY ativo DESC, id LIMIT 1) u ON true
+  LEFT JOIN LATERAL (SELECT ativo FROM motoristas_app WHERE LOWER(email) = LOWER(ai.email_indicado) ORDER BY ativo DESC, id LIMIT 1) m ON true
+  LEFT JOIN LATERAL (SELECT ativo FROM empresas WHERE LOWER(email) = LOWER(ai.email_indicado) ORDER BY ativo DESC, id LIMIT 1) e ON true`;
+const statusIndicadoSql = sql`CASE
+  WHEN COALESCE(u.ativo, m.ativo, e.ativo) IS NULL AND ai.email_indicado IS NOT NULL AND ai.email_indicado <> '' THEN NULL
+  WHEN COALESCE(u.ativo, false) OR COALESCE(m.ativo, false) OR COALESCE(e.ativo, false) THEN 'ativo'
+  WHEN COALESCE(u.ativo, m.ativo, e.ativo) IS NOT NULL THEN 'inativo'
+  ELSE ai.status
+END`;
+
 router.get("/indicados", async (req, res) => {
   try {
     const afiliadoId = requireAfiliado(req, res);
@@ -176,17 +188,11 @@ router.get("/indicados", async (req, res) => {
       SELECT ai.id, ai.afiliado_id, ai.usuario_indicado_id, ai.nome_indicado,
         ai.email_indicado, ai.tipo_indicado, ai.tipo_dispositivo, ai.bonus_valor,
         ai.criado_em,
-        CASE
-          WHEN u.id IS NULL AND ai.email_indicado IS NOT NULL
-            AND ai.email_indicado <> '' THEN NULL
-          WHEN u.id IS NOT NULL AND u.ativo = true THEN 'ativo'
-          WHEN u.id IS NOT NULL AND u.ativo = false THEN 'inativo'
-          ELSE ai.status
-        END AS status,
+        ${statusIndicadoSql} AS status,
         (SELECT SUM(ac.valor_comissao) FROM afiliado_comissoes ac
           WHERE ac.indicado_id = ai.id AND ac.status = 'aprovado') AS total_comissao
       FROM afiliado_indicacoes ai
-      LEFT JOIN usuarios u ON LOWER(u.email) = LOWER(ai.email_indicado)
+      ${cadastroIndicadoJoins}
       WHERE ai.afiliado_id = ${afiliadoId}
       ORDER BY ai.criado_em DESC LIMIT 100
     `)).rows;
@@ -816,9 +822,10 @@ router.get("/financeiro-indicados", async (req, res) => {
         COALESCE(SUM(ac.valor_comissao * 100 / NULLIF(ac.percentual, 0)), 0)::float AS lucro_gotaxi,
         COALESCE(SUM(ac.valor_comissao), 0)::float AS comissao
       FROM afiliado_indicacoes ai
+      ${cadastroIndicadoJoins}
       LEFT JOIN afiliado_comissoes ac ON ac.indicado_id = ai.id AND ac.afiliado_id = ai.afiliado_id
         AND ${COMISSAO_VALIDA} AND ac.criado_em::date BETWEEN ${de}::date AND ${ate}::date
-      WHERE ai.afiliado_id = ${afiliadoId}
+      WHERE ai.afiliado_id = ${afiliadoId} AND ${statusIndicadoSql} IS NOT NULL
       GROUP BY ai.id
       ORDER BY comissao DESC, ai.nome_indicado
     `)).rows;
