@@ -70,7 +70,7 @@ router.post("/login", async (req, res) => {
     // 2) Fallback: motoristas_app por telefone (ou e-mail) + senha_pin
     if (!user && (isEmail || telefoneNum.length >= 8)) {
       const motoRows = (await db.execute(sql`
-        SELECT id, nome, email, telefone, senha_pin
+        SELECT id, nome, email, telefone, senha_pin, codigo_referral
         FROM motoristas_app
         WHERE ativo = true AND (
           ${isEmail ? ident.toLowerCase() : null}::text IS NOT NULL AND LOWER(email) = ${isEmail ? ident.toLowerCase() : null}
@@ -602,7 +602,7 @@ router.post("/cadastrar-indicado", async (req, res) => {
       } else {
         // Tenta a partir de motoristas_app.codigo_referral → cria shadow user + afiliado
         const mRows = (await db.execute(sql`
-          SELECT id, nome, email, telefone, senha_pin
+          SELECT id, nome, email, telefone, senha_pin, codigo_referral
           FROM motoristas_app WHERE UPPER(codigo_referral) = ${cod} AND ativo = true LIMIT 1
         `)).rows as any[];
         if (mRows.length) {

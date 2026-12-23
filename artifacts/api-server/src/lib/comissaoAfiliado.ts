@@ -49,7 +49,7 @@ export async function resolveAfiliadoByCode(
   }
 
   const byMoto = (await db.execute(sql`
-    SELECT id, nome, email, telefone, senha_pin
+    SELECT id, nome, email, telefone, senha_pin, codigo_referral
     FROM motoristas_app WHERE UPPER(codigo_referral) = ${cod} AND ativo = true LIMIT 1
   `)).rows as any[];
   if (byMoto.length) {
@@ -68,8 +68,18 @@ export async function resolveAfiliadoByCode(
 }
 
 // Conta em `usuarios` que representa o motorista no programa de afiliados.
-// Busca só pelo e-mail: o telefone pode estar em contas de outras pessoas ou empresas.
+// Usa o afiliado que já tem o código de indicação do motorista; senão busca só pelo
+// e-mail, porque o telefone pode estar em contas de outras pessoas ou empresas.
 export async function usuarioSombraMotorista(m: any): Promise<any> {
+  if (m.codigo_referral) {
+    const dono = (await db.execute(sql`
+      SELECT u.id, u.nome, u.email, u.senha_hash, u.avatar
+      FROM afiliados a JOIN usuarios u ON u.id = a.usuario_id
+      WHERE UPPER(a.codigo) = ${String(m.codigo_referral).trim().toUpperCase()}
+      LIMIT 1
+    `)).rows as any[];
+    if (dono.length) return dono[0];
+  }
   const emailShadow = (m.email || `mot${m.id}@motorista.gotaxi`).toLowerCase();
   const existing = (await db.execute(sql`
     SELECT id, nome, email, senha_hash, avatar FROM usuarios
