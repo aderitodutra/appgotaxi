@@ -227,8 +227,8 @@ async function registrarComissao(r: RegistroComissao): Promise<void> {
  * total. Ex.: venda de R$ 100, GoTaxi fica com 3% = R$ 3,00, afiliado com 10%
  * recebe R$ 0,30.
  *
+ * Cliente indicado não gera comissão (cliente não gera renda para a GoTaxi).
  * Recebe comissão quem indicou:
- *  - o cliente que comprou (usuarios.indicado_por);
  *  - a empresa que vendeu (empresas.indicado_por), quando `empresaId` é informado;
  *  - o motorista/entregador que fez o serviço (motoristas_app.indicado_por),
  *    quando `motoristaId` é informado.
@@ -249,43 +249,6 @@ export async function gerarComissaoCliente(opts: GerarComissaoOpts): Promise<voi
   }
   if (lucroApp <= 0) return;
   const origem = origemEvento || tipoEvento;
-
-  // Cliente indicado
-  try {
-    const u = (await db.execute(sql`
-      SELECT id, indicado_por, nome, email FROM usuarios
-      WHERE
-        papel = 'cliente'
-        AND (
-          (${opts.usuarioId ?? null} IS NOT NULL AND id = ${opts.usuarioId ?? null})
-          OR (
-            ${opts.usuarioEmail?.trim().toLowerCase() || null} IS NOT NULL
-            AND LOWER(email) = ${opts.usuarioEmail?.trim().toLowerCase() || null}
-          )
-          OR (
-            ${opts.usuarioTelefone?.replace(/\D/g, "") || null} IS NOT NULL
-            AND REGEXP_REPLACE(COALESCE(telefone, ''), '\\D', '', 'g') = ${opts.usuarioTelefone?.replace(/\D/g, "") || null}
-          )
-        )
-      ORDER BY CASE WHEN id = ${opts.usuarioId ?? null} THEN 0 ELSE 1 END
-      LIMIT 1
-    `)).rows as any[];
-    const usuarioId = Number(u[0]?.id || 0);
-    const codigo = u[0]?.indicado_por;
-    if (usuarioId && codigo) {
-      const afi = await resolveAfiliadoByCode(String(codigo));
-      if (afi && afi.ownerUsuarioId !== usuarioId) {
-        await registrarComissao({
-          afiliadoId: afi.afiliadoId,
-          eventKey: `${afi.afiliadoId}:${origem}:${tipoEvento}:${referenciaId ?? `user-${usuarioId}`}`,
-          valorTransacao: valorNum, lucroApp, tipoEvento, referenciaId, descricao: descricao ?? null,
-          indicado: { usuarioId, nome: u[0]?.nome ?? null, email: u[0]?.email ?? null, tipo: "usuario" },
-        });
-      }
-    }
-  } catch (err) {
-    console.error("[comissaoAfiliado] cliente erro:", err);
-  }
 
   if (referenciaId == null) return;
 
