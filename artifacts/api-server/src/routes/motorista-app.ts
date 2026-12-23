@@ -19,6 +19,7 @@ import { gerarComissaoCliente, resolveAfiliadoByCode } from "../lib/comissaoAfil
 import { ensureViagemSchema, fotoMotoristaObrigatoria, liberarTaxasReservadas, normalizarGenero, quitarTaxas, taxasCobradasNaSemana } from "../lib/viagemMulher";
 import { requireAdmin } from "../lib/adminAuth";
 import { divisaoCarteira, divisaoServico, liquidoServico, pctApp } from "../lib/divisaoCarteira";
+import { enviarFcmV1, fcmV1Configurado } from "../lib/fcmV1";
 
 const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -1922,6 +1923,7 @@ router.post("/pdv/entrega/:id/recusar", async (req: Request, res: Response) => {
 
 // ── FCM push notification sender ─────────────────────────────────────────────
 export async function sendFcmNotification(fcmToken: string, title: string, body: string, data: Record<string, string> = {}) {
+  if (fcmV1Configurado()) return enviarFcmV1(fcmToken, title, body, data);
   const serverKey = process.env.FIREBASE_SERVER_KEY;
   if (!serverKey || !fcmToken) return;
   try {
