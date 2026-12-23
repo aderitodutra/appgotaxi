@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/lib/auth";
+import { uploadUrl } from "@/lib/utils";
 
 const API = "/api";
 
@@ -415,7 +416,7 @@ export default function Motoristas() {
                       <div className="w-12 h-12 rounded-full flex items-center justify-center text-white font-bold text-lg shrink-0 overflow-hidden"
                         style={{ backgroundColor: conf.color }}>
                         {m.foto
-                          ? <img src={m.foto} alt={m.nome} className="w-full h-full object-cover" />
+                          ? <img src={uploadUrl(m.foto)!} alt={m.nome} className="w-full h-full object-cover" />
                           : m.nome.charAt(0).toUpperCase()}
                       </div>
                       <div>
