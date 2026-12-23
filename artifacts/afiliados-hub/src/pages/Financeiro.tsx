@@ -77,7 +77,7 @@ export default function Financeiro() {
                 <button onClick={() => setAberto(aberto === p.id ? null : p.id)} className="w-full text-left p-4 hover:bg-gray-50 grid grid-cols-2 md:grid-cols-6 gap-2 items-center text-sm">
                   <div className="col-span-2">
                     <p className="font-semibold text-gray-900">{p.nome ?? "—"}</p>
-                    <p className="text-xs text-gray-400">{TIPO[p.tipo_indicado] ?? p.tipo_indicado ?? "Indicado"} · {p.vendas} venda(s)</p>
+                    <p className="text-xs text-gray-400 capitalize">{TIPO[p.tipo_indicado] ?? p.tipo_indicado ?? "Indicado"} · {p.vendas} venda(s)</p>
                   </div>
                   <div><p className="text-xs text-gray-400">Vendido</p>{formatBRL(p.movimentado)}</div>
                   <div><p className="text-xs text-gray-400">Lucro GoTaxi</p>{formatBRL(p.lucro_gotaxi)}</div>
