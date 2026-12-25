@@ -211,9 +211,9 @@ export default function ProTabsLayout() {
       if (!res.ok) return;
       const data = await res.json();
       const newId = data?.id ?? null;
+      if (newId) fecharAvisosDeChamada();
       if (newId !== currentCorridaId.current) {
         currentCorridaId.current = newId;
-        if (newId) fecharAvisosDeChamada();
         setCorridaPendente(data);
       }
     } catch {}
@@ -232,6 +232,7 @@ export default function ProTabsLayout() {
   }, [proUser?.token, online]);
 
   const handleAceitar = async (id: number) => {
+    fecharAvisosDeChamada();
     try {
       const endpoint = isEntregador
         ? `${API_BASE}/motorista-app/entrega/${id}/aceitar`
@@ -307,6 +308,7 @@ export default function ProTabsLayout() {
   };
 
   const handleRecusar = async (id: number) => {
+    fecharAvisosDeChamada();
     try {
       const endpoint = isEntregador
         ? `${API_BASE}/motorista-app/entrega/${id}/recusar`
