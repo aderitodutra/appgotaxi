@@ -46,7 +46,7 @@ export async function preencherCidadeSeVazia(motoristaId: number, lat: number, l
     const local = await cidadePorGps(Number(lat), Number(lng));
     if (!local) return;
     await db.execute(sql`UPDATE motoristas_app SET cidade = ${local.cidade},
-      estado = COALESCE(NULLIF(TRIM(estado), ''), ${local.estado})
+      estado = COALESCE(${local.estado}, NULLIF(TRIM(estado), ''))
       WHERE id = ${motoristaId} AND COALESCE(TRIM(cidade), '') = ''`);
     comCidade.add(motoristaId);
   } catch (e) { console.error("[cidadeGps] preencher:", e); }
