@@ -211,51 +211,6 @@ export default function Tracking() {
           ? <div className="h-[520px] flex items-center justify-center text-sm text-muted-foreground">{erroMapa}</div>
           : <div ref={mapRef} className="h-[520px] w-full" />}
       </div>
-
-      <div className="bg-card border border-border rounded-xl overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="text-left text-muted-foreground border-b border-border">
-            <tr>
-              <th className="px-4 py-2 font-medium">Motorista</th>
-              <th className="px-4 py-2 font-medium">Situação</th>
-              <th className="px-4 py-2 font-medium hidden md:table-cell">Veículo</th>
-              <th className="px-4 py-2 font-medium">Último sinal</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visiveis.map(m => (
-              <tr key={m.id} className="border-b border-border/50 last:border-0 hover:bg-secondary/40 cursor-pointer"
-                onClick={() => {
-                  const mk = marcadores.current.get(m.id);
-                  if (mk && mapa.current) {
-                    mapa.current.panTo(mk.getPosition()); mapa.current.setZoom(15);
-                    info.current.setContent(mk.__html); info.current.open(mapa.current, mk);
-                  }
-                }}>
-                <td className="px-4 py-2">
-                  <p className="font-medium text-foreground">{m.nome}</p>
-                  <p className="text-xs text-muted-foreground">{m.telefone}</p>
-                </td>
-                <td className="px-4 py-2">
-                  <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: m.on ? COR_ON : COR_OFF }}>
-                    <span className="w-2 h-2 rounded-full" style={{ background: m.on ? COR_ON : COR_OFF }} />
-                    {m.on ? "ON" : "OFF"}
-                  </span>
-                </td>
-                <td className="px-4 py-2 hidden md:table-cell text-foreground/70">
-                  {[m.veiculo_modelo, m.veiculo_cor, m.veiculo_placa].filter(Boolean).join(" · ") || "–"}
-                </td>
-                <td className="px-4 py-2 text-foreground/70">
-                  {m.lat == null ? "sem localização" : ultimoSinal(m.min_sem_sinal)}
-                </td>
-              </tr>
-            ))}
-            {visiveis.length === 0 && (
-              <tr><td colSpan={4} className="px-4 py-6 text-center text-muted-foreground">Nenhum motorista nesta seleção.</td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
     </div>
   );
 }
