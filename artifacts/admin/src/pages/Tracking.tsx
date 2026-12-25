@@ -49,7 +49,7 @@ export default function Tracking() {
   const [mapaPronto, setMapaPronto] = useState(false);
   const [erroMapa, setErroMapa] = useState("");
   const [cidades, setCidades] = useState<Cidade[]>([]);
-  const [selecionada, setSelecionada] = useState<string>("");
+  const [selecionada, setSelecionada] = useState<string>(TODAS);
   const [lista, setLista] = useState<Profissional[]>([]);
   const [filtro, setFiltro] = useState<Filtro>("todos");
   const [atualizadoEm, setAtualizadoEm] = useState<Date | null>(null);
@@ -87,10 +87,7 @@ export default function Tracking() {
       .then((d: Cidade[]) => {
         if (!ativo || !Array.isArray(d)) return;
         setCidades(d);
-        const padrao = d.find(c => c.chave);
-        setSelecionada(atual => atual && (atual === TODAS || d.some(c => idCidade(c) === atual))
-          ? atual
-          : (padrao ? idCidade(padrao) : TODAS));
+        setSelecionada(atual => atual && atual !== TODAS && d.some(c => idCidade(c) === atual) ? atual : TODAS);
       })
       .catch(() => {});
     carregar();
@@ -196,7 +193,7 @@ export default function Tracking() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Contador label="ON" valor={totalOn} cor={COR_ON} />
         <Contador label="OFF" valor={lista.length - totalOn} cor={COR_OFF} />
-        <Contador label="Total na cidade" valor={lista.length} cor="currentColor" />
+        <Contador label="Total" valor={lista.length} cor="currentColor" />
         <Contador label="Sem localização" valor={semGps} cor="#F59E0B" />
       </div>
 
