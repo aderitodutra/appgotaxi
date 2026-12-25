@@ -10,6 +10,7 @@ const SEGMENTOS: Record<string, string[]> = {
 };
 
 const ON = sql`(online IS TRUE AND ultimo_ping > NOW() - INTERVAL '3 minutes')`;
+const naoExcluido = sql`COALESCE(telefone, '') NOT LIKE 'excluido-%'`;
 const chaveCidade = sql`LOWER(TRIM(COALESCE(cidade, '')))`;
 const chaveUf = sql`UPPER(TRIM(COALESCE(estado, '')))`;
 
@@ -51,7 +52,7 @@ router.get("/cidades", async (req, res) => {
              COUNT(*) FILTER (WHERE ${ON}) AS on,
              COUNT(*) FILTER (WHERE lat IS NOT NULL AND lng IS NOT NULL) AS com_gps
       FROM motoristas_app
-      WHERE tipo_profissional IN (${tipos(req)})
+      WHERE tipo_profissional IN (${tipos(req)}) AND ${naoExcluido}
       GROUP BY 1, 2
       ORDER BY (${chaveCidade} = ''), COUNT(*) FILTER (WHERE ${ON}) DESC, COUNT(*) DESC`);
     res.json((r.rows as any[]).map(c => ({
@@ -76,7 +77,7 @@ router.get("/motoristas", async (req, res) => {
              veiculo_modelo, veiculo_placa, veiculo_cor, TRIM(cidade) AS cidade, estado,
              ${ON} AS on
       FROM motoristas_app
-      WHERE tipo_profissional IN (${tipos(req)})
+      WHERE tipo_profissional IN (${tipos(req)}) AND ${naoExcluido}
         AND (${todas} OR (${chaveCidade} = ${cidade} AND ${chaveUf} = ${uf}))
       ORDER BY ${ON} DESC, ultimo_ping DESC NULLS LAST`);
     res.json((r.rows as any[]).map(m => ({
