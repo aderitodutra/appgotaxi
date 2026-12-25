@@ -49,14 +49,21 @@ function TabIcon({ icon, label, color }: { icon: React.ReactNode; label: string;
 const CANAL_CHAMADA = "chamada_corrida";
 
 // Para o toque de chamada quando a corrida/entrega já está na tela do Pro.
-async function fecharAvisosDeChamada(): Promise<void> {
+async function fecharAvisosDeChamada(oferta?: any): Promise<void> {
   if (!Notifications || Platform.OS === "web") return;
   try {
     const avisos = await Notifications.getPresentedNotificationsAsync();
     for (const n of avisos) {
       const d = n?.request?.content?.data || {};
       const titulo = String(n?.request?.content?.title || "").toLowerCase();
-      if (d.corrida_id || d.entrega_id || d.pedido_id || /^\W*nov[ao] (corrida|entrega|delivery)/.test(titulo)) {
+      // Aviso de pedido do PDV: só fecha o do pedido que está na tela.
+      if (d.pedido_id || d.type === "nova_entrega_pdv") {
+        if (oferta?.pedido_pdv_id && String(oferta.pedido_pdv_id) === String(d.pedido_id)) {
+          await Notifications.dismissNotificationAsync(n.request.identifier);
+        }
+        continue;
+      }
+      if (d.corrida_id || d.entrega_id || /^\W*(nova corrida|nova entrega( —|$)|novo delivery)/.test(titulo)) {
         await Notifications.dismissNotificationAsync(n.request.identifier);
       }
     }
@@ -211,7 +218,7 @@ export default function ProTabsLayout() {
       if (!res.ok) return;
       const data = await res.json();
       const newId = data?.id ?? null;
-      if (newId) fecharAvisosDeChamada();
+      if (newId) fecharAvisosDeChamada(data);
       if (newId !== currentCorridaId.current) {
         currentCorridaId.current = newId;
         setCorridaPendente(data);
@@ -232,7 +239,7 @@ export default function ProTabsLayout() {
   }, [proUser?.token, online]);
 
   const handleAceitar = async (id: number) => {
-    fecharAvisosDeChamada();
+    fecharAvisosDeChamada(corridaPendente);
     try {
       const endpoint = isEntregador
         ? `${API_BASE}/motorista-app/entrega/${id}/aceitar`
@@ -308,7 +315,7 @@ export default function ProTabsLayout() {
   };
 
   const handleRecusar = async (id: number) => {
-    fecharAvisosDeChamada();
+    fecharAvisosDeChamada(corridaPendente);
     try {
       const endpoint = isEntregador
         ? `${API_BASE}/motorista-app/entrega/${id}/recusar`
