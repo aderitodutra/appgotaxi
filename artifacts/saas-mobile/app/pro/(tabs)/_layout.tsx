@@ -56,7 +56,7 @@ async function fecharAvisosDeChamada(): Promise<void> {
     for (const n of avisos) {
       const d = n?.request?.content?.data || {};
       const titulo = String(n?.request?.content?.title || "").toLowerCase();
-      if (d.corrida_id || d.entrega_id || d.pedido_id || /corrida|entrega|delivery/.test(titulo)) {
+      if (d.corrida_id || d.entrega_id || d.pedido_id || /^\W*nov[ao] (corrida|entrega|delivery)/.test(titulo)) {
         await Notifications.dismissNotificationAsync(n.request.identifier);
       }
     }
