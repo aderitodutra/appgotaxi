@@ -1948,14 +1948,14 @@ export async function sendFcmNotification(fcmToken: string, title: string, body:
       notification: {
         title,
         body,
-        sound: "default",
+        sound: canal === CANAL_CHAMADA ? CANAL_CHAMADA : "default",
         android_channel_id: canal,
       },
       android: {
         priority: "high",
         notification: {
           channel_id: canal,
-          sound: "default",
+          sound: canal === CANAL_CHAMADA ? CANAL_CHAMADA : "default",
           default_vibrate_timings: false,
           vibrate_timings_millis: [0, 500, 300, 500, 300, 500],
           notification_priority: "PRIORITY_MAX",

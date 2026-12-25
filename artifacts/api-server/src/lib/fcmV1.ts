@@ -86,7 +86,8 @@ export async function enviarFcmV1(
         priority: "HIGH",
         notification: {
           channel_id: canal,
-          sound: "default",
+          // Android 7 não tem canais: o som vem deste campo (arquivo em res/raw).
+          sound: canal === "chamada_corrida" ? "chamada_corrida" : "default",
           default_vibrate_timings: false,
           vibrate_timings: ["0s", "0.5s", "0.3s", "0.5s", "0.3s", "0.5s"],
           notification_priority: "PRIORITY_MAX",
