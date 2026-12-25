@@ -71,6 +71,7 @@ export async function enviarFcmV1(
   title: string,
   body: string,
   data: Record<string, string> = {},
+  canal = "corrida_channel",
 ): Promise<void> {
   const conta = lerContaServico();
   if (!conta || !fcmToken) return;
@@ -84,7 +85,7 @@ export async function enviarFcmV1(
       android: {
         priority: "HIGH",
         notification: {
-          channel_id: "corrida_channel",
+          channel_id: canal,
           sound: "default",
           default_vibrate_timings: false,
           vibrate_timings: ["0s", "0.5s", "0.3s", "0.5s", "0.3s", "0.5s"],

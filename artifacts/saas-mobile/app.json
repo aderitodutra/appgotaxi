@@ -80,6 +80,14 @@
           "locationAlwaysAndWhenInUsePermission": "O GoTaxi usa sua localização para acompanhar a corrida ou a entrega em tempo real.",
           "locationWhenInUsePermission": "O GoTaxi usa sua localização para mostrar o embarque, o destino e a rota da corrida ou da entrega."
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/chamada_corrida.wav"
+          ]
+        }
       ]
     ],
     "experiments": {
