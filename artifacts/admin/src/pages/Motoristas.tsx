@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/lib/auth";
 import { uploadUrl } from "@/lib/utils";
+import MigrarIndicacao from "@/components/MigrarIndicacao";
 
 const API = "/api";
 
@@ -26,6 +27,7 @@ interface Motorista {
   categorias_habilitadas?: { categoria_id: number; categoria_nome: string }[];
   genero?: string | null;
   foto?: string | null;
+  indicado_por?: string | null;
 }
 
 const STATUS_CONF: Record<string, { label: string; color: string; bg: string }> = {
@@ -586,6 +588,10 @@ export default function Motoristas() {
                         Aguardando documentos
                       </span>
                     )}
+                    <div className="ml-auto">
+                      <MigrarIndicacao tipo="profissional" id={m.id} nome={m.nome} indicadoPor={m.indicado_por}
+                        onMigrado={codigo => setMotoristas(prev => prev.map(x => (x.id === m.id ? { ...x, indicado_por: codigo } : x)))} />
+                    </div>
                   </div>
                 </div>
               </div>

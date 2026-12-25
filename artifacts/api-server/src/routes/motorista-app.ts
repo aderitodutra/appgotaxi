@@ -1349,7 +1349,7 @@ router.get("/admin/list", requireAdmin, async (req: Request, res: Response) => {
       SELECT m.id, m.nome, m.telefone, m.cpf, m.email, m.status, m.tipo_profissional, m.genero, m.foto,
              m.tipo_veiculo, m.veiculo_marca, m.veiculo_modelo, m.veiculo_ano, m.veiculo_placa,
              m.doc_cnh_status, m.doc_veiculo_status, m.doc_selfie_status,
-             m.total_corridas, m.avaliacao_media, m.criado_em,
+             m.total_corridas, m.avaliacao_media, m.criado_em, m.indicado_por,
              COALESCE(
                json_agg(json_build_object('categoria_id', mc.categoria_id, 'categoria_nome', mc.categoria_nome) ORDER BY mc.categoria_id)
                FILTER (WHERE mc.categoria_id IS NOT NULL), '[]'
