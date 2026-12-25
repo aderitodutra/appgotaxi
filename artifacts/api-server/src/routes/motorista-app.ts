@@ -675,6 +675,79 @@ router.patch("/admin/:id/pin", requireAdmin, async (req: Request, res: Response)
   }
 });
 
+// ── Admin: indicação (afiliado) do motorista ──
+async function afiliadoParaAdmin(busca: unknown): Promise<any | null> {
+  const q = String(busca ?? "").trim();
+  if (!q) return null;
+  let afiliadoId: number | null = null;
+  if (/^\d+$/.test(q)) {
+    afiliadoId = Number(q);
+  } else {
+    const afi = await resolveAfiliadoByCode(q);
+    afiliadoId = afi?.afiliadoId ?? null;
+  }
+  if (!afiliadoId) return null;
+  const r = (await db.execute(sql`
+    SELECT a.id, a.codigo, u.nome, u.telefone
+    FROM afiliados a LEFT JOIN usuarios u ON u.id = a.usuario_id
+    WHERE a.id = ${afiliadoId} AND a.status = 'ativo' LIMIT 1
+  `)).rows as any[];
+  return r[0] ?? null;
+}
+
+router.get("/admin/afiliado", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const afi = await afiliadoParaAdmin(req.query.busca);
+    if (!afi) return res.status(404).json({ error: "Afiliado não encontrado ou inativo." });
+    return res.json({ id: afi.id, codigo: afi.codigo, nome: afi.nome });
+  } catch (e) {
+    console.error("admin afiliado busca error:", e);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
+router.patch("/admin/:id/indicacao", requireAdmin, async (req: Request, res: Response) => {
+  await ensureTable();
+  const id = parseInt(String(req.params.id));
+  if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: "ID inválido" });
+  try {
+    const m = (await db.execute(sql`
+      SELECT id, nome, email, telefone, tipo_profissional, indicado_por, codigo_referral
+      FROM motoristas_app WHERE id = ${id} LIMIT 1
+    `)).rows as any[];
+    if (!m.length) return res.status(404).json({ error: "Motorista não encontrado." });
+    if (String(m[0].indicado_por ?? "").trim()) {
+      return res.status(409).json({ error: "Este motorista já tem indicação e não pode ser migrado." });
+    }
+    const afi = await afiliadoParaAdmin(req.body?.afiliado);
+    if (!afi) return res.status(404).json({ error: "Afiliado não encontrado ou inativo." });
+    const codigo = String(afi.codigo).trim().toUpperCase();
+    const mesmoCodigo = String(m[0].codigo_referral ?? "").trim().toUpperCase() === codigo;
+    const mesmoTelefone = !!afi.telefone && normalizarTelefone(afi.telefone) === normalizarTelefone(m[0].telefone);
+    if (mesmoCodigo || mesmoTelefone) {
+      return res.status(400).json({ error: "O motorista não pode ser indicado por ele mesmo." });
+    }
+    const up = await db.execute(sql`
+      UPDATE motoristas_app SET indicado_por = ${codigo}
+      WHERE id = ${id} AND COALESCE(TRIM(indicado_por), '') = ''
+      RETURNING id
+    `);
+    if (!up.rows.length) {
+      return res.status(409).json({ error: "Este motorista já tem indicação e não pode ser migrado." });
+    }
+    await db.execute(sql`
+      INSERT INTO afiliado_indicacoes (afiliado_id, nome_indicado, email_indicado, tipo_indicado, tipo_dispositivo, status, bonus_valor)
+      VALUES (${afi.id}, ${m[0].nome}, ${m[0].email || null}, ${m[0].tipo_profissional || "motorista"}, 'admin', 'pendente', 0)
+    `);
+    await db.execute(sql`UPDATE afiliados SET total_indicados = total_indicados + 1 WHERE id = ${afi.id}`);
+    console.log(`[admin-indicacao] motorista=${id} afiliado=${afi.id} codigo=${codigo}`);
+    return res.json({ ok: true, indicado_por: codigo, afiliado_nome: afi.nome });
+  } catch (e) {
+    console.error("admin indicacao error:", e);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
 router.patch("/admin/:id/genero", requireAdmin, async (req: Request, res: Response) => {
   await ensureTable();
   await ensureViagemSchema();
@@ -1348,7 +1421,7 @@ router.get("/admin/list", requireAdmin, async (req: Request, res: Response) => {
       SELECT m.id, m.nome, m.telefone, m.cpf, m.email, m.status, m.tipo_profissional, m.genero, m.foto,
              m.tipo_veiculo, m.veiculo_marca, m.veiculo_modelo, m.veiculo_ano, m.veiculo_placa,
              m.doc_cnh_status, m.doc_veiculo_status, m.doc_selfie_status,
-             m.total_corridas, m.avaliacao_media, m.criado_em,
+             m.total_corridas, m.avaliacao_media, m.criado_em, m.indicado_por,
              COALESCE(
                json_agg(json_build_object('categoria_id', mc.categoria_id, 'categoria_nome', mc.categoria_nome) ORDER BY mc.categoria_id)
                FILTER (WHERE mc.categoria_id IS NOT NULL), '[]'

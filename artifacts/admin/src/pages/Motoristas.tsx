@@ -26,6 +26,7 @@ interface Motorista {
   categorias_habilitadas?: { categoria_id: number; categoria_nome: string }[];
   genero?: string | null;
   foto?: string | null;
+  indicado_por?: string | null;
 }
 
 const STATUS_CONF: Record<string, { label: string; color: string; bg: string }> = {
@@ -250,6 +251,7 @@ export default function Motoristas() {
   const [search, setSearch] = useState("");
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [simularMotorista, setSimularMotorista] = useState<Motorista | null>(null);
+  const [migrarPara, setMigrarPara] = useState<Record<number, string>>({});
 
   const load = useCallback(async () => {
     try {
@@ -318,6 +320,27 @@ export default function Motoristas() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { alert(`Não foi possível redefinir o PIN: ${data.error || res.statusText}`); return; }
       alert(`PIN de ${m.nome} redefinido. Informe o novo PIN ao motorista.`);
+    } catch (_) {
+      alert("Falha de conexão.");
+    }
+  };
+
+  const handleMigrar = async (m: Motorista) => {
+    const busca = (migrarPara[m.id] || "").trim();
+    if (!busca) { alert("Informe o ID ou o código do afiliado."); return; }
+    try {
+      const r = await fetch(`${API}/motorista-app/admin/afiliado?busca=${encodeURIComponent(busca)}`, { headers });
+      const afi = await r.json().catch(() => ({}));
+      if (!r.ok) { alert(afi.error || "Afiliado não encontrado."); return; }
+      if (!window.confirm(`Vincular ${m.nome} ao afiliado ${afi.nome || ""} (${afi.codigo})?\nDepois de migrar, não é possível trocar por aqui.`)) return;
+      const res = await fetch(`${API}/motorista-app/admin/${m.id}/indicacao`, {
+        method: "PATCH", headers,
+        body: JSON.stringify({ afiliado: busca }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.error || "Não foi possível migrar."); return; }
+      setMotoristas(prev => prev.map(x => (x.id === m.id ? { ...x, indicado_por: data.indicado_por } : x)));
+      setMigrarPara(prev => ({ ...prev, [m.id]: "" }));
     } catch (_) {
       alert("Falha de conexão.");
     }
@@ -586,6 +609,27 @@ export default function Motoristas() {
                         Aguardando documentos
                       </span>
                     )}
+                    <div className="ml-auto flex items-center gap-2 text-xs">
+                      <span className="px-2.5 py-1 rounded-md border border-border bg-background text-foreground/80" title="Código de quem indicou">
+                        Ref: {m.indicado_por || "sem indicação"}
+                      </span>
+                      {!m.indicado_por && (
+                        <>
+                          <span className="text-muted-foreground">Migrar para</span>
+                          <input
+                            value={migrarPara[m.id] || ""}
+                            onChange={e => setMigrarPara(prev => ({ ...prev, [m.id]: e.target.value }))}
+                            onKeyDown={e => { if (e.key === "Enter") handleMigrar(m); }}
+                            placeholder="ID ou código do afiliado"
+                            className="w-44 px-2.5 py-1 rounded-md border border-border bg-background text-foreground"
+                          />
+                          <button onClick={() => handleMigrar(m)}
+                            className="px-3 py-1 rounded-md font-medium bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20">
+                            Migrar
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
