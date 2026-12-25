@@ -3,6 +3,7 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { roadRoute } from "../lib/roadDistance";
+import { sendFcmNotification } from "./motorista-app";
 import { ensureDestinoMotorista, destinoCompativelSql } from "../lib/motoristaDestino";
 import { carteiraServicosAtiva, configCancelamento, ensureViagemSchema, filtroGeneroSql, generoDoUsuario, reservarTaxas, taxasPendentesDoCliente } from "../lib/viagemMulher";
 
@@ -199,7 +200,7 @@ router.post("/solicitar", async (req, res) => {
       await ensureDestinoMotorista();
       const nearestRows = await db.execute(`
         SELECT ma.id, ma.nome, ma.veiculo_modelo, ma.veiculo_cor, ma.veiculo_placa,
-          ma.avaliacao_media, ma.lat, ma.lng, (
+          ma.avaliacao_media, ma.lat, ma.lng, ma.fcm_token, (
           6371 * acos(LEAST(1.0,
             cos(radians(${coords[0]})) * cos(radians(ma.lat)) *
             cos(radians(ma.lng) - radians(${coords[1]})) +
@@ -342,6 +343,17 @@ router.post("/solicitar", async (req, res) => {
           corrida.motorista_app_id = driver.id;
           corrida.motorista_app_nome = driver.nome;
           corrida.driver_dispatched = true;
+
+          if (driver.fcm_token) {
+            await sendFcmNotification(
+              String(driver.fcm_token),
+              "🚗 Nova Corrida",
+              `R$ ${Number(valorTotal).toFixed(2).replace(".", ",")} • ${tripKm} km`,
+              { type: "corrida", corrida_id: String(corrida.id) },
+            );
+          } else {
+            console.log(`[dispatch] motorista ${driver.id} sem fcm_token — push não enviado`);
+          }
         }
       } catch (dispatchErr) {
         console.error("dispatch error:", dispatchErr);
