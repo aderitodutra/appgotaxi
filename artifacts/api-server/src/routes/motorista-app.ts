@@ -19,6 +19,7 @@ import { gerarComissaoCliente, resolveAfiliadoByCode } from "../lib/comissaoAfil
 import { ensureViagemSchema, fotoMotoristaObrigatoria, liberarTaxasReservadas, normalizarGenero, quitarTaxas, taxasCobradasNaSemana } from "../lib/viagemMulher";
 import { requireAdmin } from "../lib/adminAuth";
 import { divisaoCarteira, divisaoServico, liquidoServico, pctApp } from "../lib/divisaoCarteira";
+import { enviarFcmV1, fcmV1Configurado } from "../lib/fcmV1";
 
 const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -145,6 +146,7 @@ async function ensureTable() {
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS indicado_por VARCHAR(20)`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_direto BOOLEAN NOT NULL DEFAULT true`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_app BOOLEAN NOT NULL DEFAULT true`);
+  await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS fcm_canal TEXT`);
   await db.execute(sql`
     UPDATE motoristas_app SET
       codigo_referral = UPPER(LEFT(REGEXP_REPLACE(nome, '[^A-Za-z0-9]', '', 'g'), 4)) || LPAD(id::text, 4, '0')
@@ -597,13 +599,13 @@ router.get("/perfil", async (req: Request, res: Response) => {
 
 // ── PUT /preferencias — gênero (definido uma vez) e quem a motorista aceita levar ──
 router.put("/preferencias", async (req: Request, res: Response) => {
-  await ensureTable();
-  await ensureViagemSchema();
   const motoristaId = getMotoristaId(req);
-  if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
+  if (!motoristaId) return res.status(401).json({ error: "Não autenticado", message: "Sessão expirada. Saia e entre de novo no app." });
   try {
+    await ensureTable();
+    await ensureViagemSchema();
     const atual = (await db.execute(sql`SELECT genero, tipo_profissional FROM motoristas_app WHERE id = ${motoristaId}`)).rows[0] as any;
-    if (!atual) return res.status(404).json({ error: "Motorista não encontrado" });
+    if (!atual) return res.status(404).json({ error: "Motorista não encontrado", message: "Cadastro não encontrado. Saia e entre de novo no app." });
     let genero = normalizarGenero(atual.genero);
     if (req.body?.genero !== undefined) {
       const novo = normalizarGenero(req.body.genero);
@@ -626,7 +628,7 @@ router.put("/preferencias", async (req: Request, res: Response) => {
     return res.json(out);
   } catch (err) {
     console.error("PUT /preferencias error:", err);
-    return res.status(500).json({ error: "Erro ao salvar" });
+    return res.status(500).json({ error: "Erro ao salvar", message: "Erro no servidor ao salvar. Tente de novo em instantes." });
   }
 });
 
@@ -804,11 +806,12 @@ async function updateMotoristaElegibilidade(motoristaId: number, modeloNome: str
 router.patch("/fcm-token", async (req: Request, res: Response) => {
   const motoristaId = getMotoristaId(req);
   if (!motoristaId) return res.status(401).json({ error: "unauthorized" });
-  const { token } = req.body;
+  const { token, canal } = req.body;
   if (!token) return res.status(400).json({ error: "token required" });
+  const canalSql = canal === CANAL_CHAMADA ? `'${CANAL_CHAMADA}'` : "NULL";
   try {
     await ensureTable();
-    await db.execute(sql.raw(`UPDATE motoristas_app SET fcm_token = '${esc(token)}' WHERE id = ${motoristaId}`));
+    await db.execute(sql.raw(`UPDATE motoristas_app SET fcm_token = '${esc(token)}', fcm_canal = ${canalSql} WHERE id = ${motoristaId}`));
     return res.json({ ok: true });
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
@@ -1921,7 +1924,21 @@ router.post("/pdv/entrega/:id/recusar", async (req: Request, res: Response) => {
 });
 
 // ── FCM push notification sender ─────────────────────────────────────────────
+// Canal com toque de chamada longo; só existe no Pro que envia canal = CANAL_CHAMADA ao registrar o token.
+const CANAL_CHAMADA = "chamada_corrida";
+
+async function canalDoToken(fcmToken: string): Promise<string> {
+  try {
+    const r = await db.execute(sql`SELECT fcm_canal FROM motoristas_app WHERE fcm_token = ${fcmToken} LIMIT 1`);
+    if ((r.rows[0] as any)?.fcm_canal === CANAL_CHAMADA) return CANAL_CHAMADA;
+  } catch {}
+  return "corrida_channel";
+}
+
 export async function sendFcmNotification(fcmToken: string, title: string, body: string, data: Record<string, string> = {}) {
+  if (!fcmToken) return;
+  const canal = await canalDoToken(fcmToken);
+  if (fcmV1Configurado()) return enviarFcmV1(fcmToken, title, body, data, canal);
   const serverKey = process.env.FIREBASE_SERVER_KEY;
   if (!serverKey || !fcmToken) return;
   try {
@@ -1931,14 +1948,14 @@ export async function sendFcmNotification(fcmToken: string, title: string, body:
       notification: {
         title,
         body,
-        sound: "default",
-        android_channel_id: "corrida_channel",
+        sound: canal === CANAL_CHAMADA ? CANAL_CHAMADA : "default",
+        android_channel_id: canal,
       },
       android: {
         priority: "high",
         notification: {
-          channel_id: "corrida_channel",
-          sound: "default",
+          channel_id: canal,
+          sound: canal === CANAL_CHAMADA ? CANAL_CHAMADA : "default",
           default_vibrate_timings: false,
           vibrate_timings_millis: [0, 500, 300, 500, 300, 500],
           notification_priority: "PRIORITY_MAX",
