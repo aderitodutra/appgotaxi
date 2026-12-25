@@ -19,7 +19,7 @@ async function afiliadoAtivo(busca: unknown): Promise<any | null> {
   }
   if (!afiliadoId) return null;
   const r = (await db.execute(sql`
-    SELECT a.id, a.codigo, u.nome, u.telefone, u.empresa_id
+    SELECT a.id, a.codigo, u.nome, u.telefone, u.email, u.empresa_id
     FROM afiliados a LEFT JOIN usuarios u ON u.id = a.usuario_id
     WHERE a.id = ${afiliadoId} AND a.status = 'ativo' LIMIT 1
   `)).rows as any[];
@@ -28,13 +28,17 @@ async function afiliadoAtivo(busca: unknown): Promise<any | null> {
 
 const mesmoTelefone = (a: unknown, b: unknown) =>
   !!a && !!b && normalizarTelefone(a) === normalizarTelefone(b);
+const mesmoEmail = (a: unknown, b: unknown) =>
+  !!String(a ?? "").trim() && String(a).trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
 
-async function registrarIndicacao(afiliadoId: number, nome: string, email: string | null, tipo: string) {
-  await db.execute(sql`
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function registrarIndicacao(tx: Tx, afiliadoId: number, nome: string, email: string | null, tipo: string) {
+  await tx.execute(sql`
     INSERT INTO afiliado_indicacoes (afiliado_id, nome_indicado, email_indicado, tipo_indicado, tipo_dispositivo, status, bonus_valor)
     VALUES (${afiliadoId}, ${nome}, ${email}, ${tipo}, 'admin', 'pendente', 0)
   `);
-  await db.execute(sql`UPDATE afiliados SET total_indicados = total_indicados + 1 WHERE id = ${afiliadoId}`);
+  await tx.execute(sql`UPDATE afiliados SET total_indicados = total_indicados + 1 WHERE id = ${afiliadoId}`);
 }
 
 const JA_INDICADO = "Já tem indicação e não pode ser migrado.";
@@ -65,16 +69,20 @@ router.patch("/profissional/:id", async (req, res) => {
     const afi = await afiliadoAtivo(req.body?.afiliado);
     if (!afi) return res.status(404).json({ error: NAO_ENCONTRADO });
     const codigo = String(afi.codigo).trim().toUpperCase();
-    if (String(m[0].codigo_referral ?? "").trim().toUpperCase() === codigo || mesmoTelefone(afi.telefone, m[0].telefone)) {
+    if (String(m[0].codigo_referral ?? "").trim().toUpperCase() === codigo || mesmoTelefone(afi.telefone, m[0].telefone) || mesmoEmail(afi.email, m[0].email)) {
       return res.status(400).json({ error: "Não pode ser indicado por ele mesmo." });
     }
-    const up = await db.execute(sql`
-      UPDATE motoristas_app SET indicado_por = ${codigo}
-      WHERE id = ${id} AND COALESCE(TRIM(indicado_por), '') = ''
-      RETURNING id
-    `);
-    if (!up.rows.length) return res.status(409).json({ error: JA_INDICADO });
-    await registrarIndicacao(afi.id, m[0].nome, m[0].email || null, m[0].tipo_profissional || "motorista");
+    const migrado = await db.transaction(async tx => {
+      const up = await tx.execute(sql`
+        UPDATE motoristas_app SET indicado_por = ${codigo}
+        WHERE id = ${id} AND COALESCE(TRIM(indicado_por), '') = ''
+        RETURNING id
+      `);
+      if (!up.rows.length) return false;
+      await registrarIndicacao(tx, afi.id, m[0].nome, m[0].email || null, m[0].tipo_profissional || "motorista");
+      return true;
+    });
+    if (!migrado) return res.status(409).json({ error: JA_INDICADO });
     console.log(`[admin-indicacao] profissional=${id} afiliado=${afi.id} codigo=${codigo}`);
     return res.json({ ok: true, indicado_por: codigo, afiliado_nome: afi.nome });
   } catch (e) {
@@ -96,16 +104,20 @@ router.patch("/empresa/:id", async (req, res) => {
     const afi = await afiliadoAtivo(req.body?.afiliado);
     if (!afi) return res.status(404).json({ error: NAO_ENCONTRADO });
     const codigo = String(afi.codigo).trim().toUpperCase();
-    if (Number(afi.empresa_id) === id || mesmoTelefone(afi.telefone, e[0].telefone)) {
+    if (Number(afi.empresa_id) === id || mesmoTelefone(afi.telefone, e[0].telefone) || mesmoEmail(afi.email, e[0].email)) {
       return res.status(400).json({ error: "A empresa não pode ser indicada por ela mesma." });
     }
-    const up = await db.execute(sql`
-      UPDATE empresas SET indicado_por = ${codigo}
-      WHERE id = ${id} AND COALESCE(TRIM(indicado_por), '') = ''
-      RETURNING id
-    `);
-    if (!up.rows.length) return res.status(409).json({ error: JA_INDICADO });
-    await registrarIndicacao(afi.id, e[0].nome, e[0].email || null, "empresa");
+    const migrado = await db.transaction(async tx => {
+      const up = await tx.execute(sql`
+        UPDATE empresas SET indicado_por = ${codigo}
+        WHERE id = ${id} AND COALESCE(TRIM(indicado_por), '') = ''
+        RETURNING id
+      `);
+      if (!up.rows.length) return false;
+      await registrarIndicacao(tx, afi.id, e[0].nome, e[0].email || null, "empresa");
+      return true;
+    });
+    if (!migrado) return res.status(409).json({ error: JA_INDICADO });
     console.log(`[admin-indicacao] empresa=${id} afiliado=${afi.id} codigo=${codigo}`);
     return res.json({ ok: true, indicado_por: codigo, afiliado_nome: afi.nome });
   } catch (err) {
