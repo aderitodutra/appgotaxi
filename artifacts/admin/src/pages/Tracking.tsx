@@ -40,9 +40,9 @@ function escapar(s: unknown) {
 
 function Contador({ label, valor, cor }: { label: string; valor: number; cor: string }) {
   return (
-    <div className="bg-card border border-border rounded-xl p-4">
-      <p className="text-2xl font-bold" style={{ color: cor }}>{valor}</p>
-      <p className="text-sm font-medium text-foreground/70 mt-0.5">{label}</p>
+    <div className="bg-card border border-border rounded-xl px-4 py-2 flex items-baseline gap-2">
+      <p className="text-xl font-bold" style={{ color: cor }}>{valor}</p>
+      <p className="text-sm font-medium text-foreground/70">{label}</p>
     </div>
   );
 }
@@ -172,7 +172,7 @@ export default function Tracking() {
   const semGps = lista.filter(m => m.lat == null || m.lng == null).length;
 
   return (
-    <div className="p-6 space-y-5">
+    <div className="p-6 space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Tracking</h1>
@@ -199,7 +199,7 @@ export default function Tracking() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Contador label="ON" valor={totalOn} cor={COR_ON} />
         <Contador label="OFF" valor={lista.length - totalOn} cor={COR_OFF} />
         <Contador label="Total" valor={lista.length} cor="currentColor" />
@@ -208,8 +208,8 @@ export default function Tracking() {
 
       <div className="bg-card border border-border rounded-xl overflow-hidden">
         {erroMapa
-          ? <div className="h-[520px] flex items-center justify-center text-sm text-muted-foreground">{erroMapa}</div>
-          : <div ref={mapRef} className="h-[520px] w-full" />}
+          ? <div className="h-[calc(100vh-220px)] min-h-[520px] flex items-center justify-center text-sm text-muted-foreground">{erroMapa}</div>
+          : <div ref={mapRef} className="h-[calc(100vh-220px)] min-h-[520px] w-full" />}
       </div>
     </div>
   );
