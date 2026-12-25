@@ -98,10 +98,12 @@ router.get("/modulos", async (req, res) => {
       FROM reservas r LEFT JOIN empresas e ON e.id = r.empresa_id
       WHERE r.status IN ('confirmada', 'concluida') AND ${apos("r.criado_em")}`),
     linha(sql`
-      SELECT COUNT(*) AS vendas, COALESCE(SUM(a.valor_pago), 0) AS bruto,
-             COALESCE(SUM(COALESCE(a.comissao_gotaxi, a.valor_pago * ${taxaEmpresa})), 0) AS liquido
+      SELECT COUNT(*) AS vendas, COALESCE(SUM(COALESCE(a.valor_pago, a.valor)), 0) AS bruto,
+             COALESCE(SUM(COALESCE(a.comissao_gotaxi, COALESCE(a.valor_pago, a.valor) * ${taxaEmpresa})), 0) AS liquido
       FROM agendamentos a LEFT JOIN empresas e ON e.id = a.empresa_id
-      WHERE a.status = 'concluido' AND a.valor_pago > 0 AND ${apos("COALESCE(a.pago_em, a.criado_em)")}`),
+      WHERE a.status = 'concluido'
+        AND (a.valor_pago > 0 OR to_jsonb(a) ->> 'pagamento_status' = 'pago')
+        AND ${apos("COALESCE(a.pago_em, a.criado_em)")}`),
   ]);
 
   const soma = (...rs: any[]) => ({
