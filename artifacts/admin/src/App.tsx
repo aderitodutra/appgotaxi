@@ -35,6 +35,7 @@ import TurViagensDocs from "@/pages/TurViagensDocs";
 import Agendamentos from "@/pages/Agendamentos";
 import Servicos from "@/pages/Servicos";
 import PushNotifications from "@/pages/PushNotifications";
+import Tracking from "@/pages/Tracking";
 import MotivosCancelamento from "@/pages/MotivosCancelamento";
 import Destaques from "@/pages/Destaques";
 import AfiliadosAdmin from "@/pages/AfiliadosAdmin";
@@ -97,6 +98,7 @@ function AppRoutes() {
         <Route path="/motivos-cancelamento" component={MotivosCancelamento} />
         <Route path="/servicos" component={Servicos} />
         <Route path="/push" component={PushNotifications} />
+        <Route path="/tracking" component={Tracking} />
         <Route path="/destaques" component={Destaques} />
         <Route path="/afiliados-admin" component={AfiliadosAdmin} />
         <Route path="/videos" component={Videos} />

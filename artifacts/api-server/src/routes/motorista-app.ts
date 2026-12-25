@@ -20,6 +20,7 @@ import { ensureViagemSchema, fotoMotoristaObrigatoria, liberarTaxasReservadas, n
 import { requireAdmin } from "../lib/adminAuth";
 import { divisaoCarteira, divisaoServico, liquidoServico, pctApp } from "../lib/divisaoCarteira";
 import { enviarFcmV1, fcmV1Configurado } from "../lib/fcmV1";
+import { preencherCidadeSeVazia } from "../lib/cidadeGps";
 
 const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -1348,7 +1349,7 @@ router.get("/admin/list", requireAdmin, async (req: Request, res: Response) => {
       SELECT m.id, m.nome, m.telefone, m.cpf, m.email, m.status, m.tipo_profissional, m.genero, m.foto,
              m.tipo_veiculo, m.veiculo_marca, m.veiculo_modelo, m.veiculo_ano, m.veiculo_placa,
              m.doc_cnh_status, m.doc_veiculo_status, m.doc_selfie_status,
-             m.total_corridas, m.avaliacao_media, m.criado_em,
+             m.total_corridas, m.avaliacao_media, m.criado_em, m.indicado_por,
              COALESCE(
                json_agg(json_build_object('categoria_id', mc.categoria_id, 'categoria_nome', mc.categoria_nome) ORDER BY mc.categoria_id)
                FILTER (WHERE mc.categoria_id IS NOT NULL), '[]'
@@ -2550,6 +2551,7 @@ router.post("/localizacao", async (req: Request, res: Response) => {
           ultimo_ping = NOW()
       WHERE id = ${motoristaId}
     `);
+    preencherCidadeSeVazia(motoristaId, Number(lat), Number(lng));
 
     // Modo destino desliga sozinho quando o motorista chega perto do destino
     let destinoChegou: string | null = null;

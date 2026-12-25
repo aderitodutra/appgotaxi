@@ -51,10 +51,14 @@ router.get("/modulos", async (req, res) => {
     FROM empresas
     WHERE ${sql.join(modulos.map(mod => sql`modulos_ativos::text LIKE ${`%"${mod}"%`}`), sql` OR `)}`);
 
+  // Pagamento pelo app ainda pendente ou recusado não é receita (coluna criada sob demanda pelos pagamentos).
+  const pagamentoOk = (alias: string) =>
+    sql`COALESCE(to_jsonb(${sql.raw(alias)}) ->> 'pagamento_status', '') NOT IN ('pendente', 'rejeitado')`;
+
   const vendasPdv = (modulo: string) => linha(sql`
     SELECT COUNT(*) AS vendas, COALESCE(SUM(p.total), 0) AS bruto, COALESCE(SUM(p.total * ${taxaEmpresa}), 0) AS liquido
     FROM pedidos_pdv p LEFT JOIN empresas e ON e.id = p.empresa_id
-    WHERE p.modulo = ${modulo} AND p.status = 'entregue' AND ${apos("COALESCE(p.entregue_em, p.criado_em)")}`);
+    WHERE p.modulo = ${modulo} AND p.status = 'entregue' AND ${pagamentoOk("p")} AND ${apos("COALESCE(p.entregue_em, p.criado_em)")}`);
 
   const [
     motoristas, entregadores, empFood, empEcom, empTur, empServ,
@@ -88,16 +92,18 @@ router.get("/modulos", async (req, res) => {
     linha(sql`
       SELECT COUNT(*) AS vendas, COALESCE(SUM(v.valor), 0) AS bruto, COALESCE(SUM(v.valor * ${taxaEmpresa}), 0) AS liquido
       FROM viagens_passagens v LEFT JOIN empresas e ON e.id = v.empresa_id
-      WHERE v.status = 'confirmado' AND ${apos("v.vendido_em")}`),
+      WHERE v.status = 'confirmado' AND ${pagamentoOk("v")} AND ${apos("v.vendido_em")}`),
     linha(sql`
       SELECT COUNT(*) AS vendas, COALESCE(SUM(r.total), 0) AS bruto, COALESCE(SUM(r.total * ${taxaEmpresa}), 0) AS liquido
       FROM reservas r LEFT JOIN empresas e ON e.id = r.empresa_id
       WHERE r.status IN ('confirmada', 'concluida') AND ${apos("r.criado_em")}`),
     linha(sql`
-      SELECT COUNT(*) AS vendas, COALESCE(SUM(a.valor_pago), 0) AS bruto,
-             COALESCE(SUM(COALESCE(a.comissao_gotaxi, a.valor_pago * ${taxaEmpresa})), 0) AS liquido
+      SELECT COUNT(*) AS vendas, COALESCE(SUM(COALESCE(a.valor_pago, a.valor)), 0) AS bruto,
+             COALESCE(SUM(COALESCE(a.comissao_gotaxi, COALESCE(a.valor_pago, a.valor) * ${taxaEmpresa})), 0) AS liquido
       FROM agendamentos a LEFT JOIN empresas e ON e.id = a.empresa_id
-      WHERE a.status = 'concluido' AND a.valor_pago > 0 AND ${apos("COALESCE(a.pago_em, a.criado_em)")}`),
+      WHERE a.status = 'concluido'
+        AND (a.valor_pago > 0 OR to_jsonb(a) ->> 'pagamento_status' = 'pago')
+        AND ${apos("COALESCE(a.pago_em, a.criado_em)")}`),
   ]);
 
   const soma = (...rs: any[]) => ({
