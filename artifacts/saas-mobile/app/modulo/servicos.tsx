@@ -1,7 +1,8 @@
 import React, { useState, useCallback, useEffect } from "react";
 import {
   View, Text, StyleSheet, ScrollView, Pressable, useColorScheme,
-  Platform, Modal, TextInput, Alert, ActivityIndicator, RefreshControl, FlatList
+  Platform, Modal, TextInput, Alert, ActivityIndicator, RefreshControl, FlatList,
+  AppState, Linking
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -102,13 +103,9 @@ export default function ServicosScreen() {
   const [promocoes, setPromocoes] = useState<Promocao[]>([]);
   const [pacotes, setPacotes] = useState<Pacote[]>([]);
   const [metodosPag, setMetodosPag] = useState<string[]>(["pix", "dinheiro", "credito", "debito"]);
-  const [paymentConfig, setPaymentConfig] = useState({
-    receber_direto: true,
-    mercado_pago: false,
-    mp_public_key: "",
-    mp_user_id: "",
-    mp_access_token: "",
-  });
+  const [paymentConfig, setPaymentConfig] = useState({ receber_direto: true });
+  const [mpStatus, setMpStatus] = useState<{ connected: boolean; oauthConfigured: boolean } | null>(null);
+  const [mpLoading, setMpLoading] = useState(false);
   const [savingPag, setSavingPag] = useState(false);
 
   const headers = {
@@ -159,14 +156,7 @@ export default function ServicosScreen() {
       setCategorias(c); setCatalogo(cat); setPromocoes(pr); setPacotes(pa);
       if (pag) {
         if (Array.isArray(pag.metodos)) setMetodosPag(pag.metodos);
-        setPaymentConfig(prev => ({
-          ...prev,
-          receber_direto: pag.receber_direto ?? true,
-          mercado_pago: pag.mercado_pago ?? false,
-          mp_public_key: pag.mp_public_key || "",
-          mp_user_id: pag.mp_user_id || "",
-          mp_access_token: "", // Never prefill from server
-        }));
+        setPaymentConfig({ receber_direto: pag.receber_direto ?? true });
       }
     } catch (e) {
       console.error("Erro ao carregar dados de serviços:", e);
@@ -177,6 +167,49 @@ export default function ServicosScreen() {
   }, [apiGet]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
+
+  const refreshMercadoPago = useCallback(async () => {
+    try {
+      const st = await apiGet("/payments/pdv/mercado-pago/status");
+      setMpStatus({ connected: !!st.connected, oauthConfigured: st.oauthConfigured !== false });
+    } catch { setMpStatus(null); }
+  }, [apiGet]);
+
+  useEffect(() => {
+    refreshMercadoPago();
+    const sub = AppState.addEventListener("change", st => { if (st === "active") refreshMercadoPago(); });
+    return () => sub.remove();
+  }, [refreshMercadoPago]);
+
+  const conectarMercadoPago = async () => {
+    setMpLoading(true);
+    try {
+      const r = await fetch(`${API}/payments/pdv/mercado-pago/connect`, { method: "POST", headers });
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 401 || r.status === 403) throw new Error("Sua sessão expirou. Saia e entre novamente.");
+      if (!r.ok || !data.authorizeUrl) {
+        throw new Error(data.error === "mercado_pago_oauth_not_configured"
+          ? "A conexão Mercado Pago ainda não foi configurada pela GoTaxi."
+          : "Não foi possível iniciar a conexão com o Mercado Pago.");
+      }
+      await Linking.openURL(data.authorizeUrl);
+    } catch (e: any) {
+      Alert.alert("Mercado Pago", e?.message || "Não foi possível iniciar a conexão.");
+    } finally {
+      setMpLoading(false);
+    }
+  };
+
+  const desconectarMercadoPago = () => Alert.alert("Desconectar Mercado Pago", "O Pix pelo app deixará de cair na sua conta.", [
+    { text: "Cancelar", style: "cancel" },
+    { text: "Desconectar", style: "destructive", onPress: async () => {
+      try {
+        const r = await fetch(`${API}/payments/pdv/mercado-pago/disconnect`, { method: "POST", headers });
+        if (!r.ok) throw new Error();
+      } catch { Alert.alert("Erro", "Não foi possível desconectar."); }
+      await refreshMercadoPago();
+    }},
+  ]);
 
   const onRefresh = () => { setRefreshing(true); loadAll(); };
 
@@ -831,18 +864,7 @@ export default function ServicosScreen() {
     }
     setSavingPag(true);
     try {
-      const payload: any = { 
-        metodos: metodosPag,
-        receber_direto: paymentConfig.receber_direto,
-        mercado_pago: paymentConfig.mercado_pago,
-        mp_public_key: paymentConfig.mp_public_key,
-        mp_user_id: paymentConfig.mp_user_id,
-      };
-      if (paymentConfig.mp_access_token) {
-        payload.mp_access_token = paymentConfig.mp_access_token;
-      }
-      await apiPut("/pdv/config-pagamento", payload);
-      setPaymentConfig(prev => ({ ...prev, mp_access_token: "" })); // Clear after saving
+      await apiPut("/pdv/config-pagamento", { metodos: metodosPag, receber_direto: paymentConfig.receber_direto });
       Alert.alert("Pronto", "Configurações de pagamento atualizadas.");
     } catch (e: any) {
       Alert.alert("Erro", e?.message || "Não foi possível salvar.");
@@ -924,57 +946,30 @@ export default function ServicosScreen() {
               </View>
             )}
 
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
-              <Text style={{ color: colors.text, fontFamily: "Inter_500Medium" }}>Mercado Pago (Integração)</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8, gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontFamily: "Inter_500Medium" }}>Mercado Pago (Pix pelo app)</Text>
+                <Text style={{ color: mpStatus?.connected ? "#10B981" : colors.textMuted, fontFamily: "Inter_400Regular", fontSize: 12, marginTop: 2 }}>
+                  {mpStatus?.connected ? "Conta conectada" : "Conecte sua conta para receber Pix direto"}
+                </Text>
+              </View>
               <Pressable
-                onPress={() => setPaymentConfig(prev => ({ ...prev, mercado_pago: !prev.mercado_pago }))}
+                onPress={mpStatus?.connected ? desconectarMercadoPago : conectarMercadoPago}
+                disabled={mpLoading || mpStatus?.oauthConfigured === false}
                 style={{
-                  width: 44, height: 24, borderRadius: 12, padding: 2,
-                  backgroundColor: paymentConfig.mercado_pago ? "#00B1EA" : colors.border
+                  paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8,
+                  backgroundColor: mpStatus?.connected ? colors.background : "#00B1EA",
+                  borderWidth: mpStatus?.connected ? 1 : 0, borderColor: colors.border,
+                  opacity: mpLoading || mpStatus?.oauthConfigured === false ? 0.6 : 1,
                 }}
               >
-                <View style={{
-                  width: 20, height: 20, borderRadius: 10, backgroundColor: "#fff",
-                  transform: [{ translateX: paymentConfig.mercado_pago ? 20 : 0 }]
-                }} />
+                {mpLoading
+                  ? <ActivityIndicator color="#fff" size="small" />
+                  : <Text style={{ color: mpStatus?.connected ? colors.textSecondary : "#fff", fontFamily: "Inter_600SemiBold", fontSize: 13 }}>
+                      {mpStatus?.connected ? "Desconectar" : "Conectar Mercado Pago"}
+                    </Text>}
               </Pressable>
             </View>
-
-            {paymentConfig.mercado_pago && (
-              <View style={{ gap: 10, paddingLeft: 10, borderLeftWidth: 2, borderLeftColor: colors.border }}>
-                <TextInput
-                  style={{
-                    backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border,
-                    borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, color: colors.text, fontFamily: "Inter_400Regular"
-                  }}
-                  placeholder="Public Key"
-                  placeholderTextColor={colors.textMuted}
-                  value={paymentConfig.mp_public_key}
-                  onChangeText={(val) => setPaymentConfig(p => ({ ...p, mp_public_key: val }))}
-                />
-                <TextInput
-                  style={{
-                    backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border,
-                    borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, color: colors.text, fontFamily: "Inter_400Regular"
-                  }}
-                  placeholder="User ID (Opcional)"
-                  placeholderTextColor={colors.textMuted}
-                  value={paymentConfig.mp_user_id}
-                  onChangeText={(val) => setPaymentConfig(p => ({ ...p, mp_user_id: val }))}
-                />
-                <TextInput
-                  style={{
-                    backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border,
-                    borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, color: colors.text, fontFamily: "Inter_400Regular"
-                  }}
-                  placeholder="Access Token (Deixe em branco para não alterar)"
-                  placeholderTextColor={colors.textMuted}
-                  secureTextEntry
-                  value={paymentConfig.mp_access_token}
-                  onChangeText={(val) => setPaymentConfig(p => ({ ...p, mp_access_token: val }))}
-                />
-              </View>
-            )}
           </View>
 
           <Pressable

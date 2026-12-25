@@ -29,6 +29,21 @@ const API_BASE = process.env.EXPO_PUBLIC_DOMAIN
   : "http://localhost:8080/api";
 
 const HORARIOS = ["09:00", "10:00", "11:00", "14:00", "15:00", "16:00", "17:00"];
+const DIAS_SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
+function diaAgenda(offset: number) {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + offset);
+  return d;
+}
+
+function horarioPassou(dia: number, h: string) {
+  if (dia !== diaAgenda(0).getTime()) return false;
+  const [hora, minuto] = h.split(":").map(Number);
+  const agora = new Date();
+  return hora * 60 + minuto <= agora.getHours() * 60 + agora.getMinutes() + 30;
+}
 
 type Prestador = {
   id: number; nome: string; especialidade?: string; bio?: string;
@@ -60,6 +75,7 @@ export default function ClienteServicos() {
   const [profSel, setProfSel] = useState<Prestador | null>(null);
   const [servicoSel, setServicoSel] = useState<Catalogo | null>(null);
   const [horarioSel, setHorarioSel] = useState<string | null>(null);
+  const [diaSel, setDiaSel] = useState(() => diaAgenda(1).getTime());
   const [agendado, setAgendado] = useState(false);
   const [loading, setLoading] = useState(false);
   const [agendamentoId, setAgendamentoId] = useState<number | null>(null);
@@ -100,31 +116,46 @@ export default function ClienteServicos() {
         : prestadores)
     : prestadores;
 
-  const podeAgendar = !!servicoSel && !!horarioSel && !!formaSel && !loading;
+  const temServico = !!servicoSel || (catalogo.length === 0 && !!profSel);
+  const podeAgendar = temServico && !!horarioSel && !!formaSel && !loading;
 
   const handleAgendar = async () => {
-    if (!servicoSel || !horarioSel || !formaSel || loading) return;
+    if (!temServico || !horarioSel || loading) return;
+    if (!formaSel) {
+      Alert.alert("Forma de pagamento", "Escolha como vai pagar antes de confirmar.");
+      return;
+    }
+    const preco = Number(servicoSel?.preco ?? 0);
+    if (paymentSource === "mercado_pago" && !(preco > 0)) {
+      Alert.alert("Pagamento", "Este serviço não tem preço definido. Escolha Pagamento Direto.");
+      return;
+    }
+    const dataAgenda = new Date(diaSel);
+    const [hora, minuto] = horarioSel.split(":").map(Number);
+    dataAgenda.setHours(hora, minuto, 0, 0);
+    if (dataAgenda.getTime() <= Date.now()) {
+      setDiaSel(diaAgenda(1).getTime());
+      setHorarioSel(null);
+      Alert.alert("Horário", "Esse horário já passou. Escolha o dia e o horário de novo.");
+      return;
+    }
     setLoading(true);
     try {
       const appMethod = paymentSource === "mercado_pago" ? formaSel : null;
       let appPaymentToken: string | undefined;
       if (appMethod) {
-        const preparo = await appPay.prepare(appMethod, Number(servicoSel.preco ?? 0), walletBalance);
+        const preparo = await appPay.prepare(appMethod, preco, walletBalance);
         if (!preparo.ok) return;
         appPaymentToken = preparo.paymentToken;
       }
-      const amanha = new Date();
-      amanha.setDate(amanha.getDate() + 1);
-      const [hora, minuto] = horarioSel.split(":").map(Number);
-      amanha.setHours(hora, minuto, 0, 0);
       const body = {
         empresa_id: empresaId,
-        prestador_id: profSel?.id ?? servicoSel.prestador_id ?? null,
-        catalogo_id: servicoSel.id,
+        prestador_id: profSel?.id ?? servicoSel?.prestador_id ?? null,
+        catalogo_id: servicoSel?.id ?? null,
         cliente_nome: customer?.nome || "Cliente App",
         cliente_telefone: customer?.whatsapp || "",
-        data_hora: amanha.toISOString(),
-        valor: servicoSel.preco ?? null,
+        data_hora: dataAgenda.toISOString(),
+        valor: servicoSel?.preco ?? null,
         observacoes: "",
         metodo_pagamento: formaSel,
         payment_source: appMethod ? (appMethod === "carteira" ? "wallet" : "mercado_pago") : "direto",
@@ -142,7 +173,7 @@ export default function ClienteServicos() {
       if (appMethod) {
         const resultado = await appPay.pay("servicos", data.id, appMethod, appPaymentToken);
         if (resultado === "rejeitado") return;
-        if (appMethod === "carteira") setWalletBalance(prev => Math.max(0, prev - Math.round(Number(servicoSel.preco ?? 0) * 100)));
+        if (appMethod === "carteira") setWalletBalance(prev => Math.max(0, prev - Math.round(preco * 100)));
       }
 
       setAgendamentoId(data.id);
@@ -156,8 +187,7 @@ export default function ClienteServicos() {
 
   if (agendado) {
     const dataExibida = (() => {
-      const amanha = new Date();
-      amanha.setDate(amanha.getDate() + 1);
+      const amanha = new Date(diaSel);
       return `${amanha.getDate().toString().padStart(2,"0")}/${(amanha.getMonth()+1).toString().padStart(2,"0")}/${amanha.getFullYear()}`;
     })();
     return (
@@ -304,9 +334,27 @@ export default function ClienteServicos() {
             {/* HORÁRIO — aparece quando tem serviço selecionado (ou quando não há catálogo mas tem prestador) */}
             {(servicoSel || (catalogo.length === 0 && profSel)) && (
               <>
-                <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: "Inter_600SemiBold", marginTop: 8 }]}>Escolha o horário</Text>
+                <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: "Inter_600SemiBold", marginTop: 8 }]}>Escolha o dia</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, marginBottom: 20 }}>
+                  {Array.from({ length: 14 }, (_, i) => i).map(i => {
+                    const d = diaAgenda(i);
+                    const sel = diaSel === d.getTime();
+                    return (
+                      <Pressable key={i} onPress={() => { setDiaSel(d.getTime()); if (horarioSel && horarioPassou(d.getTime(), horarioSel)) setHorarioSel(null); }}
+                        style={[styles.horarioBtn, { alignItems: "center", backgroundColor: sel ? corEmpresa : colors.card, borderColor: sel ? corEmpresa : colors.border }]}>
+                        <Text style={[styles.horarioText, { color: sel ? "#fff" : colors.textMuted, fontFamily: "Inter_400Regular", fontSize: 12 }]}>
+                          {i === 0 ? "Hoje" : i === 1 ? "Amanhã" : DIAS_SEMANA[d.getDay()]}
+                        </Text>
+                        <Text style={[styles.horarioText, { color: sel ? "#fff" : colors.text, fontFamily: "Inter_600SemiBold" }]}>
+                          {`${d.getDate().toString().padStart(2, "0")}/${(d.getMonth() + 1).toString().padStart(2, "0")}`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: "Inter_600SemiBold" }]}>Escolha o horário</Text>
                 <View style={styles.horariosGrid}>
-                  {HORARIOS.map(h => (
+                  {HORARIOS.filter(h => !horarioPassou(diaSel, h)).map(h => (
                     <Pressable key={h} onPress={() => setHorarioSel(h)}
                       style={[styles.horarioBtn, { backgroundColor: horarioSel === h ? corEmpresa : colors.card, borderColor: horarioSel === h ? corEmpresa : colors.border }]}>
                       <Text style={[styles.horarioText, { color: horarioSel === h ? "#fff" : colors.text, fontFamily: "Inter_600SemiBold" }]}>{h}</Text>
@@ -342,7 +390,7 @@ export default function ClienteServicos() {
                 <Pressable
                   style={[styles.agendarBtn, { backgroundColor: podeAgendar ? corEmpresa : colors.backgroundSecondary }]}
                   onPress={() => requireAuth(() => handleAgendar())}
-                  disabled={!podeAgendar}
+                  disabled={!temServico || !horarioSel || loading}
                 >
                   {loading ? <ActivityIndicator color="#fff" /> : (
                     <Text style={[styles.agendarBtnText, { color: podeAgendar ? "#fff" : colors.textMuted, fontFamily: "Inter_700Bold" }]}>
