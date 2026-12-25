@@ -87,7 +87,10 @@ export default function Tracking() {
       .then((d: Cidade[]) => {
         if (!ativo || !Array.isArray(d)) return;
         setCidades(d);
-        setSelecionada(atual => atual || (d.find(c => c.chave) ? idCidade(d.find(c => c.chave)!) : TODAS));
+        const padrao = d.find(c => c.chave);
+        setSelecionada(atual => atual && (atual === TODAS || d.some(c => idCidade(c) === atual))
+          ? atual
+          : (padrao ? idCidade(padrao) : TODAS));
       })
       .catch(() => {});
     carregar();
