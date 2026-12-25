@@ -830,9 +830,15 @@ router.post("/excluir-conta", async (req: Request, res: Response) => {
     if (!motorista) return res.status(404).json({ error: "not_found", message: "Cadastro não encontrado" });
     if (String(motorista.senha_pin) !== String(pin)) return res.status(401).json({ error: "pin_incorreto", message: "PIN incorreto" });
     await ensureExtraDocColumns();
+    await ensureCorridasTable();
+    await ensureEntregasTable();
     const ativas = await db.execute(sql`
       SELECT 1 FROM corridas_solicitadas
       WHERE motorista_id = ${motoristaId} AND status IN ('aceita', 'em_andamento', 'finalizando_pagamento')
+      UNION ALL
+      SELECT 1 FROM entregas_solicitadas
+      WHERE profissional_id = ${motoristaId} AND status IN ('aceita', 'em_andamento', 'finalizando_pagamento')
+        AND entrega_id IS NOT NULL AND pedido_pdv_id IS NULL
       UNION ALL
       SELECT 1 FROM pedidos_pdv WHERE boy_id = ${motoristaId} AND status NOT IN ('entregue', 'cancelado')
       LIMIT 1
