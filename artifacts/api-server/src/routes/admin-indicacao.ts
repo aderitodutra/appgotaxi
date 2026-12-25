@@ -36,7 +36,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 async function registrarIndicacao(tx: Tx, afiliadoId: number, nome: string, email: string | null, tipo: string) {
   await tx.execute(sql`
     INSERT INTO afiliado_indicacoes (afiliado_id, nome_indicado, email_indicado, tipo_indicado, tipo_dispositivo, status, bonus_valor)
-    VALUES (${afiliadoId}, ${nome}, ${email}, ${tipo}, 'admin', 'pendente', 0)
+    VALUES (${afiliadoId}, ${nome}, ${email}, ${tipo}, 'admin', 'ativo', 0)
   `);
   await tx.execute(sql`UPDATE afiliados SET total_indicados = total_indicados + 1 WHERE id = ${afiliadoId}`);
 }
