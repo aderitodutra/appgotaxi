@@ -108,6 +108,7 @@ function getPageLabel(location: string): string {
   if (location.startsWith("/motivos-cancelamento")) return "Motoristas — Mot. Cancelamento";
   if (location.startsWith("/servicos")) return "Serviços";
   if (location.startsWith("/push")) return "Push Notifications";
+  if (location.startsWith("/tracking")) return "Tracking";
   if (location.startsWith("/videos")) return "Vídeos de Treinamento";
   if (location.startsWith("/destaques")) return "Destaques no App";
   if (location.startsWith("/modulos")) return "Módulos";
@@ -597,6 +598,19 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               }`}>
               <span className={location.startsWith("/push") ? "text-primary" : "text-muted-foreground"}><IconPush /></span>
               Push Notifications
+            </a>
+          </Link>
+
+          {/* Tracking */}
+          <Link href="/tracking">
+            <a onClick={closeSidebar}
+              className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                location.startsWith("/tracking") ? "bg-primary/15 text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
+              }`}>
+              <span className={location.startsWith("/tracking") ? "text-primary" : "text-muted-foreground"}>
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+              </span>
+              Tracking
             </a>
           </Link>
 

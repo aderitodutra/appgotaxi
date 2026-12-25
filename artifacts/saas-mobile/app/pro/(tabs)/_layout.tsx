@@ -46,6 +46,23 @@ function TabIcon({ icon, label, color }: { icon: React.ReactNode; label: string;
   );
 }
 
+const CANAL_CHAMADA = "chamada_corrida";
+
+// Para o toque de chamada quando a corrida/entrega já está na tela do Pro.
+async function fecharAvisosDeChamada(): Promise<void> {
+  if (!Notifications || Platform.OS === "web") return;
+  try {
+    const avisos = await Notifications.getPresentedNotificationsAsync();
+    for (const n of avisos) {
+      const d = n?.request?.content?.data || {};
+      const titulo = String(n?.request?.content?.title || "").toLowerCase();
+      if (d.corrida_id || d.entrega_id || d.pedido_id || /^\W*nov[ao] (corrida|entrega|delivery)/.test(titulo)) {
+        await Notifications.dismissNotificationAsync(n.request.identifier);
+      }
+    }
+  } catch {}
+}
+
 const EXPO_PROJECT_ID = String(Constants.expoConfig?.extra?.eas?.projectId || "");
 
 async function registerForPushNotifications(): Promise<string | null> {
@@ -60,6 +77,21 @@ async function registerForPushNotifications(): Promise<string | null> {
         sound: "default",
         enableVibrate: true,
         bypassDnd: true,
+      });
+      // Canal com toque de chamada de ~30 s no volume de toque do celular.
+      await Notifications.setNotificationChannelAsync(CANAL_CHAMADA, {
+        name: "Chamadas de corrida e entrega",
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 800, 400, 800, 400, 800, 400, 800],
+        lightColor: "#1DB954",
+        sound: "chamada_corrida.wav",
+        audioAttributes: {
+          usage: Notifications.AndroidAudioUsage.NOTIFICATION_RINGTONE,
+          contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+        },
+        enableVibrate: true,
+        bypassDnd: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       });
     }
 
@@ -135,7 +167,7 @@ export default function ProTabsLayout() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${proUser.token}`,
           },
-          body: JSON.stringify({ token: pushToken }),
+          body: JSON.stringify({ token: pushToken, canal: Platform.OS === "android" ? CANAL_CHAMADA : undefined }),
         });
       } catch {}
     });
@@ -179,6 +211,7 @@ export default function ProTabsLayout() {
       if (!res.ok) return;
       const data = await res.json();
       const newId = data?.id ?? null;
+      if (newId) fecharAvisosDeChamada();
       if (newId !== currentCorridaId.current) {
         currentCorridaId.current = newId;
         setCorridaPendente(data);
@@ -199,6 +232,7 @@ export default function ProTabsLayout() {
   }, [proUser?.token, online]);
 
   const handleAceitar = async (id: number) => {
+    fecharAvisosDeChamada();
     try {
       const endpoint = isEntregador
         ? `${API_BASE}/motorista-app/entrega/${id}/aceitar`
@@ -274,6 +308,7 @@ export default function ProTabsLayout() {
   };
 
   const handleRecusar = async (id: number) => {
+    fecharAvisosDeChamada();
     try {
       const endpoint = isEntregador
         ? `${API_BASE}/motorista-app/entrega/${id}/recusar`
