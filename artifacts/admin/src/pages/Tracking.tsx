@@ -99,6 +99,7 @@ export default function Tracking() {
     if (!selecionada) return;
     let ativo = true;
     enquadrar.current = true;
+    setLista([]);
     const [chave, uf] = selecionada.split("|");
     const qs = selecionada === TODAS ? "" : `&cidade=${encodeURIComponent(chave)}&uf=${encodeURIComponent(uf ?? "")}`;
     const carregar = () => fetch(`${API}/tracking/motoristas?segmento=motoristas${qs}`, { headers: authHeaders(token) })
