@@ -8,6 +8,7 @@ import { normalizarTelefone, telefoneNormalizadoSql } from "../lib/telefone";
 import { ensureTreinamentoVideosTable } from "../lib/treinamentoVideos";
 import { checkAdmin } from "../lib/adminAuth";
 import { usuarioSombraMotorista } from "../lib/comissaoAfiliado";
+import { ensureViagemSchema, normalizarGenero } from "../lib/viagemMulher";
 
 const router: IRouter = Router();
 const JWT_SECRET = process.env.JWT_SECRET || "afiliados-gotaxi-secret-2024";
@@ -564,6 +565,8 @@ router.get("/r/:codigo", async (req, res) => {
 router.post("/cadastrar-indicado", async (req, res) => {
   try {
     const { codigo, categoria, nome, whatsapp, email, senha } = req.body ?? {};
+    const genero = normalizarGenero(req.body?.genero);
+    await ensureViagemSchema();
     if (!codigo || !categoria || !nome || !whatsapp || !senha) {
       return res.status(400).json({ error: "Dados obrigatórios ausentes" });
     }
@@ -658,8 +661,8 @@ router.post("/cadastrar-indicado", async (req, res) => {
 
       const emailFinal = email?.trim() ? email.trim().toLowerCase() : null;
       const novo = (await db.execute(sql`
-        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status)
-        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'motorista', ${cod}, true, 'pendente')
+        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status, genero)
+        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'motorista', ${cod}, true, 'pendente', ${genero})
         RETURNING id
       `)).rows as any[];
       const novoId = novo[0].id;
@@ -676,8 +679,8 @@ router.post("/cadastrar-indicado", async (req, res) => {
 
       const emailFinal = email?.trim() ? email.trim().toLowerCase() : null;
       const novo = (await db.execute(sql`
-        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status)
-        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'delivery', ${cod}, true, 'pendente')
+        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status, genero)
+        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'delivery', ${cod}, true, 'pendente', ${genero})
         RETURNING id
       `)).rows as any[];
       const novoId = novo[0].id;
@@ -695,8 +698,8 @@ router.post("/cadastrar-indicado", async (req, res) => {
 
       const emailFinal = email?.trim() ? email.trim().toLowerCase() : null;
       const novo = (await db.execute(sql`
-        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status)
-        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'entregador', ${cod}, true, 'pendente')
+        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status, genero)
+        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'entregador', ${cod}, true, 'pendente', ${genero})
         RETURNING id
       `)).rows as any[];
       const novoId = novo[0].id;

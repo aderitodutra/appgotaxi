@@ -2,7 +2,7 @@
   "expo": {
     "name": "GoTaxi Brasil Plus",
     "slug": "saas-mobile",
-    "version": "2.7.8",
+    "version": "2.8.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "saas-mobile",
@@ -28,7 +28,7 @@
     },
     "android": {
       "package": "br.gotaxi.app",
-      "versionCode": 278,
+      "versionCode": 280,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/icon.png",
         "backgroundColor": "#2563EB"
@@ -79,6 +79,14 @@
         {
           "locationAlwaysAndWhenInUsePermission": "O GoTaxi usa sua localização para acompanhar a corrida ou a entrega em tempo real.",
           "locationWhenInUsePermission": "O GoTaxi usa sua localização para mostrar o embarque, o destino e a rota da corrida ou da entrega."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/chamada_corrida.wav"
+          ]
         }
       ]
     ],
