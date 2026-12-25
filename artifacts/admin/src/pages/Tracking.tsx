@@ -26,6 +26,14 @@ function ultimoSinal(min: number | null) {
   return `há ${Math.round(min / 1440)} dias`;
 }
 
+function iconeCarro(cor: string) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+    <circle cx="18" cy="18" r="16" fill="${cor}" stroke="#ffffff" stroke-width="2.5"/>
+    <path fill="#ffffff" d="M11.5 15.2l1.6-4.1c.3-.8 1-1.3 1.9-1.3h6c.9 0 1.6.5 1.9 1.3l1.6 4.1c.9.3 1.5 1.1 1.5 2.1v5.2c0 .6-.4 1-1 1h-1.2c-.6 0-1-.4-1-1v-1H13.2v1c0 .6-.4 1-1 1H11c-.6 0-1-.4-1-1v-5.2c0-1 .6-1.8 1.5-2.1zm2.3-.2h8.4l-1.2-3.1c-.1-.2-.3-.3-.5-.3h-5c-.2 0-.4.1-.5.3L13.8 15zm-.5 4.6a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6zm9.4 0a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6z"/>
+  </svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
 function escapar(s: unknown) {
   return String(s ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]!));
 }
@@ -129,8 +137,9 @@ export default function Tracking() {
       const pos = { lat: m.lat, lng: m.lng };
       limites.extend(pos);
       const icone = {
-        path: gm.SymbolPath.CIRCLE, scale: 8, fillColor: m.on ? COR_ON : COR_OFF,
-        fillOpacity: 1, strokeColor: "#ffffff", strokeWeight: 2,
+        url: iconeCarro(m.on ? COR_ON : COR_OFF),
+        scaledSize: new gm.Size(36, 36),
+        anchor: new gm.Point(18, 18),
       };
       const html = `<div style="color:#111;font-size:13px;line-height:1.4">
         <b>${escapar(m.nome)}</b><br/>
