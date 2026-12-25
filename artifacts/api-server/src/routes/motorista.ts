@@ -345,12 +345,12 @@ router.post("/solicitar", async (req, res) => {
           corrida.driver_dispatched = true;
 
           if (driver.fcm_token) {
-            await sendFcmNotification(
+            sendFcmNotification(
               String(driver.fcm_token),
               "🚗 Nova Corrida",
               `R$ ${Number(valorTotal).toFixed(2).replace(".", ",")} • ${tripKm} km`,
               { type: "corrida", corrida_id: String(corrida.id) },
-            );
+            ).catch((err) => console.error("[dispatch] push corrida:", err));
           } else {
             console.log(`[dispatch] motorista ${driver.id} sem fcm_token — push não enviado`);
           }
