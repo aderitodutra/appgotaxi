@@ -20,6 +20,7 @@ import { ensureViagemSchema, fotoMotoristaObrigatoria, liberarTaxasReservadas, n
 import { requireAdmin } from "../lib/adminAuth";
 import { divisaoCarteira, divisaoServico, liquidoServico, pctApp } from "../lib/divisaoCarteira";
 import { enviarFcmV1, fcmV1Configurado } from "../lib/fcmV1";
+import { preencherCidadeSeVazia } from "../lib/cidadeGps";
 
 const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -2550,6 +2551,7 @@ router.post("/localizacao", async (req: Request, res: Response) => {
           ultimo_ping = NOW()
       WHERE id = ${motoristaId}
     `);
+    preencherCidadeSeVazia(motoristaId, Number(lat), Number(lng));
 
     // Modo destino desliga sozinho quando o motorista chega perto do destino
     let destinoChegou: string | null = null;
