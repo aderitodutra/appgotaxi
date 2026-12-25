@@ -599,13 +599,13 @@ router.get("/perfil", async (req: Request, res: Response) => {
 
 // ── PUT /preferencias — gênero (definido uma vez) e quem a motorista aceita levar ──
 router.put("/preferencias", async (req: Request, res: Response) => {
-  await ensureTable();
-  await ensureViagemSchema();
   const motoristaId = getMotoristaId(req);
-  if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
+  if (!motoristaId) return res.status(401).json({ error: "Não autenticado", message: "Sessão expirada. Saia e entre de novo no app." });
   try {
+    await ensureTable();
+    await ensureViagemSchema();
     const atual = (await db.execute(sql`SELECT genero, tipo_profissional FROM motoristas_app WHERE id = ${motoristaId}`)).rows[0] as any;
-    if (!atual) return res.status(404).json({ error: "Motorista não encontrado" });
+    if (!atual) return res.status(404).json({ error: "Motorista não encontrado", message: "Cadastro não encontrado. Saia e entre de novo no app." });
     let genero = normalizarGenero(atual.genero);
     if (req.body?.genero !== undefined) {
       const novo = normalizarGenero(req.body.genero);
@@ -628,7 +628,7 @@ router.put("/preferencias", async (req: Request, res: Response) => {
     return res.json(out);
   } catch (err) {
     console.error("PUT /preferencias error:", err);
-    return res.status(500).json({ error: "Erro ao salvar" });
+    return res.status(500).json({ error: "Erro ao salvar", message: "Erro no servidor ao salvar. Tente de novo em instantes." });
   }
 });
 
