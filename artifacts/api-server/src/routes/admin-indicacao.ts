@@ -19,7 +19,7 @@ async function afiliadoAtivo(busca: unknown): Promise<any | null> {
   }
   if (!afiliadoId) return null;
   const r = (await db.execute(sql`
-    SELECT a.id, a.codigo, u.nome, u.telefone, u.email, u.empresa_id
+    SELECT a.id, a.codigo, u.nome, u.telefone, u.email, u.empresa_id, u.papel
     FROM afiliados a LEFT JOIN usuarios u ON u.id = a.usuario_id
     WHERE a.id = ${afiliadoId} AND a.status = 'ativo' LIMIT 1
   `)).rows as any[];
@@ -104,7 +104,7 @@ router.patch("/empresa/:id", async (req, res) => {
     const afi = await afiliadoAtivo(req.body?.afiliado);
     if (!afi) return res.status(404).json({ error: NAO_ENCONTRADO });
     const codigo = String(afi.codigo).trim().toUpperCase();
-    if (Number(afi.empresa_id) === id || mesmoTelefone(afi.telefone, e[0].telefone) || mesmoEmail(afi.email, e[0].email)) {
+    if ((Number(afi.empresa_id) === id && afi.papel !== "cliente") || mesmoTelefone(afi.telefone, e[0].telefone) || mesmoEmail(afi.email, e[0].email)) {
       return res.status(400).json({ error: "A empresa não pode ser indicada por ela mesma." });
     }
     const migrado = await db.transaction(async tx => {
