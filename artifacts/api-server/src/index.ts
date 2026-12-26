@@ -274,6 +274,7 @@ async function runStartupMigrations() {
     // ── Preferências de pagamento em corridas e entregas ────────────────────
     `ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_direto BOOLEAN NOT NULL DEFAULT true`,
     `ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_app BOOLEAN NOT NULL DEFAULT true`,
+    `ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_entregas BOOLEAN NOT NULL DEFAULT false`,
     `ALTER TABLE corridas ADD COLUMN IF NOT EXISTS payment_source TEXT NOT NULL DEFAULT 'direto'`,
     `ALTER TABLE entregas ADD COLUMN IF NOT EXISTS payment_source TEXT NOT NULL DEFAULT 'direto'`,
 

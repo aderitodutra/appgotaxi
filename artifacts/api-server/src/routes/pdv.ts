@@ -1505,7 +1505,7 @@ async function autoDispatchBoy(empresaId: number, pedidoId: number) {
       SELECT m.id, m.nome, m.fcm_token, ${distSelect}
       FROM motoristas_app m
       WHERE m.status = 'aprovado'
-        AND m.tipo_profissional IN ('entregador','delivery','motorista')
+        AND (m.tipo_profissional IN ('entregador','delivery') OR (m.tipo_profissional = 'motorista' AND m.aceita_entregas = true))
         AND m.online = true
         AND m.ultimo_ping > NOW() - INTERVAL '5 minutes'
         ${distFilter}

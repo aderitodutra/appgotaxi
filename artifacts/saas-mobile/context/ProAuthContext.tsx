@@ -47,6 +47,7 @@ export interface ProUser {
   aceita_pagamento_app?: boolean;
   genero?: "feminino" | "masculino" | null;
   aceita_passageiros?: "todos" | "somente_mulheres";
+  aceita_entregas?: boolean;
 }
 
 interface ProAuthContextType {

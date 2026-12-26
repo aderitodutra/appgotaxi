@@ -150,7 +150,7 @@ export default function ProTabsLayout() {
 
   const [corridaPendente, setCorridaPendente] = useState<any>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const currentCorridaId = useRef<number | null>(null);
+  const currentCorridaId = useRef<string | null>(null);
   const notifListener = useRef<any>(null);
 
   // Register push tokens once on login
@@ -200,17 +200,26 @@ export default function ProTabsLayout() {
   }, [proUser?.token]);
 
   const isEntregador = tipo === "entregador" || tipo === "delivery";
-  const pendingEndpoint = isEntregador ? "entrega-pendente" : "corrida-pendente";
+  const motoristaFazEntregas = tipo === "motorista" && !!proUser?.aceita_entregas;
+
+  const buscarPendente = async (endpoint: string) => {
+    const res = await fetch(`${API_BASE}/motorista-app/${endpoint}`, {
+      headers: { Authorization: `Bearer ${proUser!.token}` },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  };
 
   const fetchCorrida = async () => {
     if (!proUser?.token) return;
     try {
-      const res = await fetch(`${API_BASE}/motorista-app/${pendingEndpoint}`, {
-        headers: { Authorization: `Bearer ${proUser.token}` },
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      const newId = data?.id ?? null;
+      let data: any = await buscarPendente(isEntregador ? "entrega-pendente" : "corrida-pendente");
+      if (isEntregador && data?.id) data = { ...data, _entrega: true };
+      if (!data?.id && motoristaFazEntregas) {
+        const ent = await buscarPendente("entrega-pendente");
+        if (ent?.id) data = { ...ent, _entrega: true };
+      }
+      const newId = data?.id ? `${data._entrega ? "e" : "c"}:${data.id}` : null;
       if (newId) fecharAvisosDeChamada();
       if (newId !== currentCorridaId.current) {
         currentCorridaId.current = newId;
@@ -229,12 +238,13 @@ export default function ProTabsLayout() {
     fetchCorrida();
     pollRef.current = setInterval(fetchCorrida, POLL_INTERVAL);
     return () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
-  }, [proUser?.token, online]);
+  }, [proUser?.token, online, motoristaFazEntregas]);
 
   const handleAceitar = async (id: number) => {
     fecharAvisosDeChamada();
+    const ehEntrega = isEntregador || !!corridaPendente?._entrega;
     try {
-      const endpoint = isEntregador
+      const endpoint = ehEntrega
         ? `${API_BASE}/motorista-app/entrega/${id}/aceitar`
         : `${API_BASE}/motorista-app/corrida/${id}/aceitar`;
       const res = await fetch(endpoint, {
@@ -253,7 +263,7 @@ export default function ProTabsLayout() {
       setCorridaPendente(null);
       currentCorridaId.current = null;
 
-      if (isEntregador) {
+      if (ehEntrega) {
         // Se a entrega aceita é um pedido de delivery do PDV (alimentação),
         // o pedido_pdv_id volta no resData. Manda direto pra lista de entregas
         // do PDV (que já mostra detalhes, mapa e fluxo "saiu"/"entregue").
@@ -309,8 +319,9 @@ export default function ProTabsLayout() {
 
   const handleRecusar = async (id: number) => {
     fecharAvisosDeChamada();
+    const ehEntrega = isEntregador || !!corridaPendente?._entrega;
     try {
-      const endpoint = isEntregador
+      const endpoint = ehEntrega
         ? `${API_BASE}/motorista-app/entrega/${id}/recusar`
         : `${API_BASE}/motorista-app/corrida/${id}/recusar`;
       await fetch(endpoint, { method: "POST", headers: { Authorization: `Bearer ${proUser!.token}` } });

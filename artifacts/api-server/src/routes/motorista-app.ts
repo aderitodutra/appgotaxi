@@ -147,6 +147,7 @@ async function ensureTable() {
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS indicado_por VARCHAR(20)`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_direto BOOLEAN NOT NULL DEFAULT true`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_app BOOLEAN NOT NULL DEFAULT true`);
+  await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_entregas BOOLEAN NOT NULL DEFAULT false`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS fcm_canal TEXT`);
   await db.execute(sql`
     UPDATE motoristas_app SET
@@ -473,6 +474,21 @@ export async function upsertRepasseSemana(profissionalId: number, tipoProfission
           AND cs.criado_em >= ${semanaInicio}::date AND cs.criado_em < (${semanaFim}::date + INTERVAL '1 day')
       `)).rows[0] as any)?.total ?? 0);
       totalTaxavel = Math.max(0, totalGanhos - totalPagoApp - (taxasCancelamento - taxasPagoApp));
+      // Motorista que também faz entregas: soma as entregas (mesma regra dos entregadores).
+      const rEnt = (await db.execute(sql`
+        SELECT
+          COALESCE(SUM(CASE WHEN COALESCE(payment_source, 'direto') NOT IN ('wallet', 'mercado_pago')
+                            THEN valor_estimado ELSE 0 END), 0) AS taxavel,
+          COALESCE(SUM(valor_estimado), 0) AS total_entrega
+        FROM entregas_solicitadas
+        WHERE status = 'finalizada'
+          AND profissional_id = ${profissionalId}
+          AND pedido_pdv_id IS NULL AND COALESCE(tipo_servico,'') <> 'delivery'
+          AND criado_em >= ${semanaInicio}::date
+          AND criado_em < (${semanaFim}::date + INTERVAL '1 day')
+      `)).rows[0] as any;
+      totalGanhos += Number(rEnt?.total_entrega ?? 0);
+      totalTaxavel += Number(rEnt?.taxavel ?? 0);
     }
   } catch (e) {
     console.error("upsertRepasseSemana sum error:", e);
@@ -539,7 +555,7 @@ router.post("/login", async (req: Request, res: Response) => {
              doc_cnh_status, doc_veiculo_status, doc_selfie_status,
              percentual_repasse, saldo, total_ganhos, total_corridas, avaliacao_media, criado_em,
               status_repasse, pix_tipo, pix_chave, pix_imagem_url, codigo_referral,
-              aceita_pagamento_direto, aceita_pagamento_app
+              aceita_pagamento_direto, aceita_pagamento_app, aceita_entregas
       FROM motoristas_app WHERE ${telefoneNormalizadoSql("telefone")} = ${normalizarTelefone(telefone)} AND senha_pin = ${String(pin)} AND ativo = true
     `);
     if (!rows.rows.length) return res.status(401).json({ error: "Telefone ou PIN incorretos" });
@@ -584,7 +600,7 @@ router.get("/perfil", async (req: Request, res: Response) => {
              doc_cnh_status, doc_veiculo_status, doc_selfie_status,
              percentual_repasse, saldo, total_ganhos, total_corridas, avaliacao_media, criado_em,
               status_repasse, pix_tipo, pix_chave, pix_imagem_url, codigo_referral,
-              aceita_pagamento_direto, aceita_pagamento_app
+              aceita_pagamento_direto, aceita_pagamento_app, aceita_entregas
       FROM motoristas_app WHERE id = ${motoristaId}
     `);
     if (!rows.rows.length) return res.status(404).json({ error: "Motorista não encontrado" });
@@ -625,7 +641,11 @@ router.put("/preferencias", async (req: Request, res: Response) => {
       }
       await db.execute(sql`UPDATE motoristas_app SET aceita_passageiros = ${ap} WHERE id = ${motoristaId}`);
     }
-    const out = (await db.execute(sql`SELECT genero, aceita_passageiros FROM motoristas_app WHERE id = ${motoristaId}`)).rows[0];
+    if (req.body?.aceita_entregas !== undefined) {
+      if (atual.tipo_profissional !== "motorista") return res.status(403).json({ error: "somente_motorista", message: "Opção disponível apenas para motoristas." });
+      await db.execute(sql`UPDATE motoristas_app SET aceita_entregas = ${req.body.aceita_entregas === true} WHERE id = ${motoristaId}`);
+    }
+    const out = (await db.execute(sql`SELECT genero, aceita_passageiros, aceita_entregas FROM motoristas_app WHERE id = ${motoristaId}`)).rows[0];
     return res.json(out);
   } catch (err) {
     console.error("PUT /preferencias error:", err);
@@ -1021,6 +1041,22 @@ router.get("/ganhos", async (req: Request, res: Response) => {
         LIMIT 50
       `);
       corridasRaw = corridasRows.rows as any[];
+      // Motorista que também faz entregas
+      await ensureEntregasTable();
+      const entregasRows = await db.execute(sql`
+        SELECT id, cliente_nome,
+               coleta_endereco AS origem_endereco, entrega_endereco AS destino_endereco,
+               valor_estimado AS valor, distancia_entrega_km AS distancia_km,
+               categoria_nome, criado_em, COALESCE(payment_source, 'direto') AS payment_source, forma_pagamento,
+               false AS is_isento_taxa
+        FROM entregas_solicitadas
+        WHERE status = 'finalizada' AND profissional_id = ${motoristaId}
+          AND pedido_pdv_id IS NULL
+          AND COALESCE(tipo_servico, '') <> 'delivery'
+        ORDER BY criado_em DESC
+        LIMIT 50
+      `);
+      corridasRaw = [...corridasRaw, ...(entregasRows.rows as any[])];
     }
 
     // ── Inclui também as entregas vindas do PDV (pizzarias/lojas) ──
@@ -1268,6 +1304,16 @@ router.get("/stats", async (req: Request, res: Response) => {
         WHERE status = 'finalizada' AND motorista_id = ${motoristaId}
       `);
       corridas = rows.rows as any[];
+      // Motorista que também faz entregas
+      await ensureEntregasTable();
+      const ent = await db.execute(sql`
+        SELECT valor_estimado AS valor, criado_em, COALESCE(payment_source, 'direto') AS payment_source, forma_pagamento, false AS is_isento_taxa
+        FROM entregas_solicitadas
+        WHERE status = 'finalizada' AND profissional_id = ${motoristaId}
+          AND pedido_pdv_id IS NULL
+          AND COALESCE(tipo_servico, '') <> 'delivery'
+      `);
+      corridas = [...corridas, ...(ent.rows as any[])];
     }
 
     // ── Inclui também as entregas vindas do PDV (pizzarias/lojas) ──
@@ -2868,7 +2914,9 @@ export async function dispatchEntregaToEntregadores(entrega: any): Promise<{ dis
     await ensureEntregasTable();
     const moto = await db.execute(sql.raw(`
       SELECT id, fcm_token, lat, lng FROM motoristas_app
-      WHERE tipo_profissional IN ('entregador','delivery') AND ativo = true
+      WHERE ativo = true
+        AND (tipo_profissional IN ('entregador','delivery')
+          OR (tipo_profissional = 'motorista' AND aceita_entregas = true AND status = 'aprovado' AND online = true))
         AND (
           (COALESCE('${esc(String(entrega.payment_source || "direto"))}', 'direto') = 'direto' AND aceita_pagamento_direto = true)
           OR ('${esc(String(entrega.payment_source || "direto"))}' IN ('mercado_pago', 'wallet') AND aceita_pagamento_app = true AND EXISTS (SELECT 1 FROM motorista_mercado_pago_connections mp WHERE mp.motorista_id = motoristas_app.id AND mp.status = 'active' AND (mp.expires_at > NOW() OR mp.encrypted_refresh_token IS NOT NULL)))
