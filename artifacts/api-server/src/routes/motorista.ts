@@ -229,6 +229,11 @@ router.post("/solicitar", async (req, res) => {
               AND ea.status IN ('aceita', 'em_andamento', 'finalizando_pagamento')
               AND ea.criado_em > NOW() - INTERVAL '12 hours'
           )
+          AND NOT EXISTS (
+            SELECT 1 FROM pedidos_pdv pp
+            WHERE pp.boy_id = ma.id AND pp.status NOT IN ('entregue', 'cancelado')
+              AND pp.criado_em > NOW() - INTERVAL '12 hours'
+          )
           ${filtroGenero}
         ORDER BY distancia_motorista_km ASC
         LIMIT 1
