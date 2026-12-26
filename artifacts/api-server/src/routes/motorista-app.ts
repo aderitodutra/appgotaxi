@@ -951,6 +951,9 @@ router.put("/perfil", async (req: Request, res: Response) => {
       UPDATE motoristas_app SET
         nome = COALESCE(${nome || null}, nome),
         email = COALESCE(${email || null}, email),
+        lider_cidade = lider_cidade
+          AND LOWER(TRIM(COALESCE(${cidade || null}, cidade, ''))) = LOWER(TRIM(COALESCE(cidade, '')))
+          AND UPPER(TRIM(COALESCE(${estado || null}, estado, ''))) = UPPER(TRIM(COALESCE(estado, ''))),
         cidade = COALESCE(${cidade || null}, cidade),
         estado = COALESCE(${estado || null}, estado),
         veiculo_marca = COALESCE(${veiculo_marca || null}, veiculo_marca),
