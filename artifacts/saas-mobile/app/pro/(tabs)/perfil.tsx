@@ -11,6 +11,7 @@ import Financeiro from "@/components/Financeiro";
 import AfiliadoPro from "@/components/AfiliadoPro";
 import FotoPerfilPro from "@/components/FotoPerfilPro";
 import PassageirosPro from "@/components/PassageirosPro";
+import EntregasPro from "@/components/EntregasPro";
 import { fotoUrl } from "@/utils/fotoUrl";
 import * as ImagePicker from "expo-image-picker";
 import QRCode from "react-native-qrcode-svg";
@@ -388,7 +389,7 @@ function buildPixImgUrl(pixImagem: string, apiBase: string) {
   return `${base}${pixImagem}`;
 }
 
-type TelaMenu = "documentos" | "dados" | "recebimentos" | "pix" | "veiculo" | "indicacao" | "destino" | "financeiro" | "foto" | "passageiros";
+type TelaMenu = "documentos" | "dados" | "recebimentos" | "pix" | "veiculo" | "indicacao" | "destino" | "financeiro" | "foto" | "passageiros" | "entregas";
 
 const TELA_TITULOS: Record<TelaMenu, string> = {
   documentos: "Documentos",
@@ -401,6 +402,7 @@ const TELA_TITULOS: Record<TelaMenu, string> = {
   financeiro: "Financeiro",
   foto: "Foto do perfil",
   passageiros: "Passageiros",
+  entregas: "Configurar solicitações",
 };
 
 function formatBRL(v: number | string | null | undefined) {
@@ -717,6 +719,11 @@ export default function ProPerfil() {
       key: "passageiros", icon: "👩", title: "Passageiros",
       subtitle: proUser.aceita_passageiros === "somente_mulheres" ? "Somente mulheres" : "Todos",
       onPress: () => abrirTela("passageiros"),
+    }] : []),
+    ...(proUser.tipo_profissional === "motorista" ? [{
+      key: "entregas", icon: "📦", title: "Configurar solicitações",
+      subtitle: proUser.aceita_entregas ? "Corridas e entregas" : "Só corridas",
+      onPress: () => abrirTela("entregas"),
     }] : []),
     {
       key: "documentos", icon: "📄", title: "Documentos",
@@ -1113,6 +1120,9 @@ export default function ProPerfil() {
               )}
               {tela === "passageiros" && !!proUser.token && (
                 <PassageirosPro token={proUser.token} valor={proUser.aceita_passageiros} cor={cor} onSalvo={v => updateLocal({ aceita_passageiros: v })} />
+              )}
+              {tela === "entregas" && !!proUser.token && (
+                <EntregasPro token={proUser.token} valor={!!proUser.aceita_entregas} categorias={proUser.categorias_habilitadas} cor={cor} onSalvo={v => updateLocal({ aceita_entregas: v })} />
               )}
               {tela === "destino" && !!proUser.token && (
                 <DefinirDestino token={proUser.token} cor={cor} onChange={setDestinoInfo} />

@@ -56,6 +56,7 @@ type Ativa = {
   paymentStatus?: string | null;
   payment_status?: string | null;
   pagamento_status?: string | null;
+  _entrega?: boolean;
 };
 
 type HistItem = {
@@ -82,21 +83,27 @@ export default function ProServicos() {
   const cor = PRO_COLORS[tipo];
   const jobLabel = PRO_JOB[tipo];
   const icon = PRO_ICONS[tipo];
-  const isEntregador = tipo === "entregador" || tipo === "delivery";
+  const isEntregadorPerfil = tipo === "entregador" || tipo === "delivery";
+  const isEntregador = isEntregadorPerfil || !!ativa?._entrega;
 
   const loadAtiva = useCallback(async () => {
     if (!proUser?.token) return;
-    try {
-      const endpoint = isEntregador ? "entrega-ativa" : "corrida-ativa";
+    const buscar = async (endpoint: string) => {
       const res = await fetch(`${API_BASE}/motorista-app/${endpoint}`, {
         headers: { Authorization: `Bearer ${proUser.token}` },
       });
-      if (res.ok) {
-        const data = await res.json();
-        setAtiva(data);
+      return res.ok ? await res.json() : undefined;
+    };
+    try {
+      let data = await buscar(isEntregadorPerfil ? "entrega-ativa" : "corrida-ativa");
+      if (data === undefined) return;
+      if (!data && tipo === "motorista") {
+        const ent = await buscar("entrega-ativa");
+        if (ent) data = { ...ent, _entrega: true };
       }
+      setAtiva(data);
     } catch {}
-  }, [proUser?.token, isEntregador]);
+  }, [proUser?.token, isEntregadorPerfil, tipo]);
 
   const loadHistorico = useCallback(async () => {
     if (!proUser?.token) return;
@@ -296,8 +303,8 @@ export default function ProServicos() {
               <Text style={styles.sectionLabel}>Recentes</Text>
             </View>
             {historico.map((h) => {
-              const origem = isEntregador ? h.coleta_endereco : h.origem_endereco;
-              const destino = isEntregador ? h.entrega_endereco : h.destino_endereco;
+              const origem = isEntregadorPerfil ? h.coleta_endereco : h.origem_endereco;
+              const destino = isEntregadorPerfil ? h.entrega_endereco : h.destino_endereco;
               return (
                 <View key={h.id} style={styles.histCard}>
                   <View style={styles.histTop}>

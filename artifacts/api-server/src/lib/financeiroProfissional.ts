@@ -79,6 +79,16 @@ export async function calcularFinanceiro(motoristaId: number, de: string, ate: s
             WHEN 'mercado_pago' THEN valor_estimado * (CASE WHEN forma_pagamento = 'pix' THEN ${TAXA_MERCADO_PAGO_PIX_PCT} ELSE ${TAXA_MERCADO_PAGO_CARTAO_PCT} END) / 100 ELSE 0 END), 0) AS taxa_mp FROM corridas_solicitadas
         WHERE status = 'finalizada' AND motorista_id = ${motoristaId}
           AND criado_em >= ${de}::date AND criado_em < ${ate}::date + 1`);
+  if (!isEntregador) {
+    // Motorista que também faz entregas: soma as entregas na mesma regra.
+    const ent = await somar(sql`SELECT COALESCE(SUM(valor_estimado), 0) AS total, COUNT(*) AS qtd,
+          COALESCE(SUM(CASE COALESCE(payment_source, 'direto') WHEN 'wallet' THEN valor_estimado * ${TAXA_MERCADO_PAGO_CARTEIRA_PCT} / 100
+            WHEN 'mercado_pago' THEN valor_estimado * (CASE WHEN forma_pagamento = 'pix' THEN ${TAXA_MERCADO_PAGO_PIX_PCT} ELSE ${TAXA_MERCADO_PAGO_CARTAO_PCT} END) / 100 ELSE 0 END), 0) AS taxa_mp FROM entregas_solicitadas
+        WHERE status = 'finalizada' AND profissional_id = ${motoristaId} AND pedido_pdv_id IS NULL
+          AND COALESCE(tipo_servico, '') <> 'delivery'
+          AND criado_em >= ${de}::date AND criado_em < ${ate}::date + 1`);
+    taxavel.total += ent.total; taxavel.qtd += ent.qtd; taxavel.taxaMp += ent.taxaMp;
+  }
   const pdv = await somar(sql`SELECT COALESCE(SUM(COALESCE(NULLIF(p.taxa_entrega, 0), c.taxa_minima, c.taxa_fixa, 0)), 0) AS total, COUNT(*) AS qtd
     FROM pedidos_pdv p LEFT JOIN config_entrega_pdv c ON c.empresa_id = p.empresa_id
     WHERE p.boy_id = ${motoristaId} AND p.status = 'entregue'
