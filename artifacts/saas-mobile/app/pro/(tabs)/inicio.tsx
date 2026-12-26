@@ -174,6 +174,9 @@ export default function ProInicio() {
     <View style={styles.root}>
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
 
+      {Platform.OS === "web" ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: "#E9EEF2" }]} />
+      ) : (
       <MapView
         ref={mapRef}
         style={StyleSheet.absoluteFill}
@@ -214,6 +217,7 @@ export default function ProInicio() {
           </Marker>
         ))}
       </MapView>
+      )}
 
       <SafeAreaView edges={["top"]} style={styles.topo} pointerEvents="box-none">
         <View style={styles.topoLinha} pointerEvents="box-none">
