@@ -6,7 +6,7 @@ type Profissional = {
   id: number; nome: string; telefone?: string; status: string; ativo: boolean;
   lat: number | null; lng: number | null; min_sem_sinal: number | null;
   veiculo_modelo?: string; veiculo_placa?: string; veiculo_cor?: string;
-  cidade?: string; estado?: string; on: boolean;
+  cidade?: string; estado?: string; on: boolean; lider?: boolean;
 };
 type Filtro = "todos" | "on" | "off";
 
@@ -26,10 +26,15 @@ function ultimoSinal(min: number | null) {
   return `há ${Math.round(min / 1440)} dias`;
 }
 
-function iconeCarro(cor: string) {
+function iconeCarro(cor: string, lider = false) {
+  const estrela = lider
+    ? `<circle cx="29" cy="7" r="6.5" fill="#F59E0B" stroke="#ffffff" stroke-width="1.5"/>
+    <path fill="#ffffff" d="M29 2.8l1.2 2.5 2.7.4-2 1.9.5 2.7-2.4-1.3-2.4 1.3.5-2.7-2-1.9 2.7-.4z"/>`
+    : "";
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
-    <circle cx="18" cy="18" r="16" fill="${cor}" stroke="#ffffff" stroke-width="2.5"/>
+    <circle cx="18" cy="18" r="16" fill="${cor}" stroke="${lider ? "#F59E0B" : "#ffffff"}" stroke-width="${lider ? 3 : 2.5}"/>
     <path fill="#ffffff" d="M11.5 15.2l1.6-4.1c.3-.8 1-1.3 1.9-1.3h6c.9 0 1.6.5 1.9 1.3l1.6 4.1c.9.3 1.5 1.1 1.5 2.1v5.2c0 .6-.4 1-1 1h-1.2c-.6 0-1-.4-1-1v-1H13.2v1c0 .6-.4 1-1 1H11c-.6 0-1-.4-1-1v-5.2c0-1 .6-1.8 1.5-2.1zm2.3-.2h8.4l-1.2-3.1c-.1-.2-.3-.3-.5-.3h-5c-.2 0-.4.1-.5.3L13.8 15zm-.5 4.6a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6zm9.4 0a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6z"/>
+    ${estrela}
   </svg>`;
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
 }
@@ -137,24 +142,24 @@ export default function Tracking() {
       const pos = { lat: m.lat, lng: m.lng };
       limites.extend(pos);
       const icone = {
-        url: iconeCarro(m.on ? COR_ON : COR_OFF),
+        url: iconeCarro(m.on ? COR_ON : COR_OFF, m.lider),
         scaledSize: new gm.Size(36, 36),
         anchor: new gm.Point(18, 18),
       };
       const html = `<div style="color:#111;font-size:13px;line-height:1.4">
-        <b>${escapar(m.nome)}</b><br/>
+        <b>${escapar(m.nome)}</b>${m.lider ? ` <span style="color:#D97706;font-weight:700">★ Líder${m.cidade ? ` de ${escapar(m.cidade)}` : ""}</span>` : ""}<br/>
         <span style="color:${m.on ? COR_ON : "#64748B"};font-weight:600">${m.on ? "ON" : "OFF"}</span> · ${escapar(ultimoSinal(m.min_sem_sinal))}<br/>
         ${escapar(m.telefone)}${m.veiculo_modelo ? `<br/>${escapar(m.veiculo_modelo)} ${escapar(m.veiculo_cor)} ${escapar(m.veiculo_placa)}` : ""}
       </div>`;
       let mk = atuais.get(m.id);
       if (!mk) {
-        mk = new gm.Marker({ map: mapa.current, position: pos, title: m.nome, icon: icone, zIndex: m.on ? 2 : 1 });
+        mk = new gm.Marker({ map: mapa.current, position: pos, title: m.nome, icon: icone, zIndex: m.lider ? 3 : m.on ? 2 : 1 });
         mk.addListener("click", () => { info.current.setContent(mk.__html); info.current.open(mapa.current, mk); });
         atuais.set(m.id, mk);
       } else {
         mk.setPosition(pos);
         mk.setIcon(icone);
-        mk.setZIndex(m.on ? 2 : 1);
+        mk.setZIndex(m.lider ? 3 : m.on ? 2 : 1);
       }
       mk.__html = html;
     }

@@ -28,7 +28,13 @@ interface Motorista {
   genero?: string | null;
   foto?: string | null;
   indicado_por?: string | null;
+  cidade?: string | null;
+  estado?: string | null;
+  lider_cidade?: boolean;
 }
+
+const chaveCidade = (m: Motorista) => `${(m.cidade || "").trim().toLowerCase()}|${(m.estado || "").trim().toUpperCase()}`;
+const nomeCidade = (m: Motorista) => `${(m.cidade || "").trim()}${m.estado ? `/${m.estado.trim().toUpperCase()}` : ""}`;
 
 const STATUS_CONF: Record<string, { label: string; color: string; bg: string }> = {
   pendente:   { label: "Pendente",    color: "#F59E0B", bg: "#FEF3C7" },
@@ -250,6 +256,7 @@ export default function Motoristas() {
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState("todos");
   const [search, setSearch] = useState("");
+  const [soLideres, setSoLideres] = useState(false);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [simularMotorista, setSimularMotorista] = useState<Motorista | null>(null);
 
@@ -355,12 +362,46 @@ export default function Motoristas() {
 
   const filtered = motoristas
     .filter(m => filterStatus === "todos" || m.status === filterStatus)
+    .filter(m => !soLideres || m.lider_cidade)
     .filter(m => {
       if (!search) return true;
       const s = search.toLowerCase();
       return m.nome.toLowerCase().includes(s) || m.telefone.includes(s)
         || (m.veiculo_placa || "").toLowerCase().includes(s);
     });
+
+  const lideresPorCidade = Object.values(motoristas.reduce((acc, m) => {
+    if (!(m.cidade || "").trim()) return acc;
+    const k = chaveCidade(m);
+    acc[k] ??= { chave: k, nome: nomeCidade(m), lideres: [] as Motorista[] };
+    if (m.lider_cidade) acc[k].lideres.push(m);
+    return acc;
+  }, {} as Record<string, { chave: string; nome: string; lideres: Motorista[] }>))
+    .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+
+  const handleLider = async (m: Motorista) => {
+    const lider = !m.lider_cidade;
+    if (lider) {
+      const atual = motoristas.find(x => x.id !== m.id && x.lider_cidade && chaveCidade(x) === chaveCidade(m));
+      const msg = atual
+        ? `${atual.nome} é o líder de ${nomeCidade(m)}.\n\nTrocar o líder para ${m.nome}?`
+        : `Tornar ${m.nome} o líder de ${nomeCidade(m)}?`;
+      if (!window.confirm(msg)) return;
+    } else if (!window.confirm(`Tirar ${m.nome} da liderança de ${nomeCidade(m)}?`)) return;
+    setUpdatingId(m.id);
+    try {
+      const res = await fetch(`${API}/motorista-app/admin/${m.id}/lider`, {
+        method: "PATCH", headers,
+        body: JSON.stringify({ lider }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        window.alert(d.error || "Não foi possível alterar o líder");
+      }
+      await load();
+    } catch (_) {}
+    setUpdatingId(null);
+  };
 
   const counts = Object.entries(STATUS_CONF).reduce((acc, [k]) => ({
     ...acc,
@@ -396,6 +437,30 @@ export default function Motoristas() {
         ))}
       </div>
 
+      {/* Líderes por cidade */}
+      {lideresPorCidade.length > 0 && (
+        <div className="bg-card border border-amber-300 rounded-xl p-4">
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <p className="font-bold text-foreground">★ Líderes por cidade</p>
+            <button onClick={() => setSoLideres(v => !v)}
+              className={`px-3 py-1 text-xs rounded-lg font-semibold border transition-colors ${soLideres ? "bg-amber-400 text-black border-amber-400" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"}`}>
+              {soLideres ? "Mostrar todos" : "Só líderes"}
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {lideresPorCidade.map(c => (
+              <div key={c.chave} className="flex items-center gap-2 text-sm rounded-lg px-3 py-2 bg-muted/50">
+                <span className="font-semibold text-foreground">📍 {c.nome}</span>
+                <span className="text-muted-foreground">—</span>
+                {c.lideres.length
+                  ? <span className="font-semibold text-amber-600 truncate">★ {c.lideres.map(l => l.nome).join(", ")}</span>
+                  : <span className="text-muted-foreground italic">sem líder</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Filters */}
       <div className="flex flex-wrap gap-3 items-center">
         <input
@@ -426,8 +491,8 @@ export default function Motoristas() {
             const isUpdating = updatingId === m.id;
             const allDocsOk = m.doc_cnh_status !== "pendente" && m.doc_veiculo_status !== "pendente" && m.doc_selfie_status !== "pendente";
             return (
-              <div key={m.id} className="bg-card border border-border rounded-xl overflow-hidden">
-                <div className="h-1" style={{ backgroundColor: conf.color }} />
+              <div key={m.id} className={`bg-card border rounded-xl overflow-hidden ${m.lider_cidade ? "border-amber-400 ring-2 ring-amber-300" : "border-border"}`}>
+                <div className="h-1" style={{ backgroundColor: m.lider_cidade ? "#F59E0B" : conf.color }} />
                 <div className="p-5">
                   <div className="flex items-start justify-between gap-4 flex-wrap">
                     {/* Driver info */}
@@ -441,6 +506,11 @@ export default function Motoristas() {
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <p className="font-bold text-foreground">{m.nome}</p>
+                          {m.lider_cidade && (
+                            <span className="text-[11px] px-2 py-0.5 rounded-full font-extrabold bg-amber-400 text-black">
+                              ★ Líder · {nomeCidade(m)}
+                            </span>
+                          )}
                           {isNovo(m.criado_em) && (
                             <span className="text-[10px] px-2 py-0.5 rounded-full font-extrabold uppercase tracking-wider bg-emerald-500 text-white animate-pulse">
                               Novo
@@ -454,6 +524,7 @@ export default function Motoristas() {
                           </span>
                         </div>
                         <p className="text-sm text-muted-foreground mt-0.5">{m.telefone}{m.email ? ` · ${m.email}` : ""}</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">📍 {(m.cidade || "").trim() ? nomeCidade(m) : "sem cidade"}</p>
                         <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground">
                           <span>Gênero:</span>
                           <select
@@ -491,6 +562,14 @@ export default function Motoristas() {
 
                     {/* Actions */}
                     <div className="flex flex-wrap gap-2 shrink-0 items-start">
+                      <button
+                        onClick={() => handleLider(m)}
+                        disabled={isUpdating || (!m.lider_cidade && !(m.cidade || "").trim())}
+                        className={`px-3 py-1.5 text-xs rounded-lg font-semibold transition-colors border disabled:opacity-40 ${m.lider_cidade ? "bg-amber-400 text-black border-amber-400 hover:bg-amber-300" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"}`}
+                        title={(m.cidade || "").trim() ? "Líder do motorista nesta cidade" : "Motorista sem cidade no cadastro"}
+                      >
+                        {m.lider_cidade ? "★ Remover líder" : "☆ Tornar líder"}
+                      </button>
                       {/* Simular button — always visible for testing */}
                       <button
                         onClick={() => setSimularMotorista(m)}

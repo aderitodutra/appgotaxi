@@ -147,6 +147,7 @@ async function ensureTable() {
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_direto BOOLEAN NOT NULL DEFAULT true`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_app BOOLEAN NOT NULL DEFAULT true`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_entregas BOOLEAN NOT NULL DEFAULT false`);
+  await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS lider_cidade BOOLEAN NOT NULL DEFAULT false`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS fcm_canal TEXT`);
   await db.execute(sql`
     UPDATE motoristas_app SET
@@ -695,6 +696,39 @@ router.patch("/admin/:id/pin", requireAdmin, async (req: Request, res: Response)
   }
 });
 
+// Líder da cidade: só 1 motorista por cidade/UF; marcar outro tira o selo do anterior.
+router.patch("/admin/:id/lider", requireAdmin, async (req: Request, res: Response) => {
+  await ensureTable();
+  const id = parseInt(String(req.params.id));
+  if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: "ID inválido" });
+  const lider = req.body?.lider === true;
+  try {
+    const resultado = await db.transaction(async tx => {
+      const r = await tx.execute(sql`SELECT id, TRIM(cidade) AS cidade, UPPER(TRIM(COALESCE(estado, ''))) AS uf
+        FROM motoristas_app WHERE id = ${id} AND tipo_profissional = 'motorista' FOR UPDATE`);
+      const m = r.rows[0] as any;
+      if (!m) return { status: 404, body: { error: "Motorista não encontrado" } };
+      if (!lider) {
+        await tx.execute(sql`UPDATE motoristas_app SET lider_cidade = false WHERE id = ${id}`);
+        return { status: 200, body: { ok: true, lider: false, substituido: null } };
+      }
+      if (!m.cidade) return { status: 400, body: { error: "Motorista sem cidade no cadastro" } };
+      const cidade = String(m.cidade).toLowerCase();
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`lider:${cidade}|${m.uf}`}))`);
+      const antes = await tx.execute(sql`UPDATE motoristas_app SET lider_cidade = false
+        WHERE lider_cidade AND id <> ${id} AND tipo_profissional = 'motorista'
+          AND LOWER(TRIM(COALESCE(cidade, ''))) = ${cidade} AND UPPER(TRIM(COALESCE(estado, ''))) = ${m.uf}
+        RETURNING id, nome`);
+      await tx.execute(sql`UPDATE motoristas_app SET lider_cidade = true WHERE id = ${id}`);
+      return { status: 200, body: { ok: true, lider: true, substituido: antes.rows[0] ?? null } };
+    });
+    return res.status(resultado.status).json(resultado.body);
+  } catch (e) {
+    console.error("admin lider error:", e);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
 router.patch("/admin/:id/genero", requireAdmin, async (req: Request, res: Response) => {
   await ensureTable();
   await ensureViagemSchema();
@@ -863,7 +897,7 @@ router.post("/excluir-conta", async (req: Request, res: Response) => {
     await db.execute(sql`
       UPDATE motoristas_app SET
         nome = 'Conta excluída', telefone = ${`excluido-${motoristaId}`},
-        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false,
+        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false, lider_cidade = false,
         doc_cnh = NULL, doc_veiculo = NULL, doc_selfie = NULL, doc_antecedentes = NULL, doc_rg = NULL
       WHERE id = ${motoristaId}
     `);
@@ -917,6 +951,9 @@ router.put("/perfil", async (req: Request, res: Response) => {
       UPDATE motoristas_app SET
         nome = COALESCE(${nome || null}, nome),
         email = COALESCE(${email || null}, email),
+        lider_cidade = lider_cidade
+          AND LOWER(TRIM(COALESCE(${cidade || null}, cidade, ''))) = LOWER(TRIM(COALESCE(cidade, '')))
+          AND UPPER(TRIM(COALESCE(${estado || null}, estado, ''))) = UPPER(TRIM(COALESCE(estado, ''))),
         cidade = COALESCE(${cidade || null}, cidade),
         estado = COALESCE(${estado || null}, estado),
         veiculo_marca = COALESCE(${veiculo_marca || null}, veiculo_marca),
@@ -1438,6 +1475,7 @@ router.get("/admin/list", requireAdmin, async (req: Request, res: Response) => {
              m.tipo_veiculo, m.veiculo_marca, m.veiculo_modelo, m.veiculo_ano, m.veiculo_placa,
              m.doc_cnh_status, m.doc_veiculo_status, m.doc_selfie_status,
              m.total_corridas, m.avaliacao_media, m.criado_em,
+             TRIM(m.cidade) AS cidade, UPPER(TRIM(m.estado)) AS estado, m.lider_cidade,
              COALESCE(
                json_agg(json_build_object('categoria_id', mc.categoria_id, 'categoria_nome', mc.categoria_nome) ORDER BY mc.categoria_id)
                FILTER (WHERE mc.categoria_id IS NOT NULL), '[]'
