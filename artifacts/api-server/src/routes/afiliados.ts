@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { calcularFinanceiro, lerPeriodo, listarDespesas } from "../lib/financeiroProfissional";
+import { lerPeriodo } from "../lib/financeiroProfissional";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
@@ -7,6 +7,8 @@ import jwt from "jsonwebtoken";
 import { normalizarTelefone, telefoneNormalizadoSql } from "../lib/telefone";
 import { ensureTreinamentoVideosTable } from "../lib/treinamentoVideos";
 import { checkAdmin } from "../lib/adminAuth";
+import { usuarioSombraMotorista } from "../lib/comissaoAfiliado";
+import { ensureViagemSchema, normalizarGenero } from "../lib/viagemMulher";
 
 const router: IRouter = Router();
 const JWT_SECRET = process.env.JWT_SECRET || "afiliados-gotaxi-secret-2024";
@@ -41,60 +43,44 @@ router.post("/login", async (req, res) => {
     const isEmail = ident.includes("@");
     const telefoneNum = normalizarTelefone(ident);
 
-    // 1) Tenta em usuarios por email OU telefone
-    let users: any[] = [];
-    if (isEmail) {
-      users = (await db.execute(sql`
-        SELECT id, nome, email, senha_hash, avatar FROM usuarios
-        WHERE LOWER(email) = ${ident.toLowerCase()} AND ativo = true
-        LIMIT 1
-      `)).rows as any[];
-    }
-    if (!users.length && telefoneNum.length >= 8) {
-      users = (await db.execute(sql`
-        SELECT id, nome, email, senha_hash, avatar FROM usuarios
-        WHERE ${telefoneNormalizadoSql("telefone")} = ${telefoneNum} AND ativo = true
-        LIMIT 1
-      `)).rows as any[];
-    }
+    // 1) usuarios por email OU telefone — confere a senha de cada conta encontrada
+    const candidatos = (await db.execute(sql`
+      SELECT id, nome, email, senha_hash, avatar FROM usuarios
+      WHERE ativo = true AND (
+        ${isEmail ? ident.toLowerCase() : null}::text IS NOT NULL AND LOWER(email) = ${isEmail ? ident.toLowerCase() : null}
+        OR ${!isEmail && telefoneNum.length >= 8 ? telefoneNum : null}::text IS NOT NULL
+           AND ${telefoneNormalizadoSql("telefone")} = ${!isEmail && telefoneNum.length >= 8 ? telefoneNum : null}
+      )
+      ORDER BY id
+    `)).rows as any[];
 
-    let user: any = null;
-    if (users.length) {
-      const candidate = users[0];
+    const validos: any[] = [];
+    for (const candidate of candidatos) {
       const hash = candidate.senha_hash || "";
       // Senhas de cliente são texto plano; senhas PDV admin são bcrypt
       const okBcrypt = hash.startsWith("$2") ? await bcrypt.compare(senha, hash).catch(() => false) : false;
-      const okPlain = hash === senha;
-      if (okBcrypt || okPlain) user = candidate;
+      if (okBcrypt || hash === senha) validos.push(candidate);
     }
+    if (validos.length > 1) {
+      return res.status(409).json({ error: isEmail
+        ? "Este e-mail está em mais de uma conta com a mesma senha. Fale com o suporte."
+        : "Este telefone está em mais de uma conta. Entre com o e-mail da conta." });
+    }
+    let user: any = validos[0] ?? null;
 
-    // 2) Fallback: motoristas_app por telefone + senha_pin
-    if (!user && telefoneNum.length >= 8) {
+    // 2) Fallback: motoristas_app por telefone (ou e-mail) + senha_pin
+    if (!user && (isEmail || telefoneNum.length >= 8)) {
       const motoRows = (await db.execute(sql`
-        SELECT id, nome, email, telefone, senha_pin
+        SELECT id, nome, email, telefone, senha_pin, codigo_referral
         FROM motoristas_app
-        WHERE ${telefoneNormalizadoSql("telefone")} = ${telefoneNum} AND ativo = true
-        LIMIT 1
+        WHERE ativo = true AND (
+          ${isEmail ? ident.toLowerCase() : null}::text IS NOT NULL AND LOWER(email) = ${isEmail ? ident.toLowerCase() : null}
+          OR ${!isEmail ? telefoneNum : null}::text IS NOT NULL
+             AND ${telefoneNormalizadoSql("telefone")} = ${!isEmail ? telefoneNum : null}
+        )
       `)).rows as any[];
-      if (motoRows.length && String(motoRows[0].senha_pin) === String(senha)) {
-        const moto = motoRows[0];
-        const emailShadow = (moto.email || `mot${moto.id}@motorista.gotaxi`).toLowerCase();
-        const existing = (await db.execute(sql`
-          SELECT id, nome, email, senha_hash, avatar FROM usuarios
-          WHERE LOWER(email) = ${emailShadow} OR ${telefoneNormalizadoSql("telefone")} = ${normalizarTelefone(moto.telefone)}
-          LIMIT 1
-        `)).rows as any[];
-        if (existing.length) {
-          user = existing[0];
-        } else {
-          const ins = (await db.execute(sql`
-            INSERT INTO usuarios (nome, email, senha_hash, telefone, empresa_id, papel, ativo)
-            VALUES (${moto.nome}, ${emailShadow}, ${String(moto.senha_pin)}, ${normalizarTelefone(moto.telefone)}, 1, 'cliente', true)
-            RETURNING id, nome, email, senha_hash, avatar
-          `)).rows as any[];
-          user = ins[0];
-        }
-      }
+      const moto = motoRows.find(m => String(m.senha_pin) === String(senha));
+      if (moto) user = await usuarioSombraMotorista(moto);
     }
 
     if (!user) return res.status(401).json({ error: "Usuário ou senha inválidos" });
@@ -182,6 +168,18 @@ router.get("/dashboard", async (req, res) => {
 //   • usuário não existe (deletado) → linha é OMITIDA
 //   • email_indicado vazio (link compartilhado mas sem cadastro ainda)
 //                                    → mantém status original (geralmente "pendente")
+// Indicado pode ser cliente, motorista/entregador ou empresa: procura o cadastro nas três tabelas.
+const cadastroIndicadoJoins = sql`
+  LEFT JOIN LATERAL (SELECT ativo FROM usuarios WHERE LOWER(email) = LOWER(ai.email_indicado) ORDER BY ativo DESC, id LIMIT 1) u ON true
+  LEFT JOIN LATERAL (SELECT ativo FROM motoristas_app WHERE LOWER(email) = LOWER(ai.email_indicado) ORDER BY ativo DESC, id LIMIT 1) m ON true
+  LEFT JOIN LATERAL (SELECT ativo FROM empresas WHERE LOWER(email) = LOWER(ai.email_indicado) ORDER BY ativo DESC, id LIMIT 1) e ON true`;
+const statusIndicadoSql = sql`CASE
+  WHEN COALESCE(u.ativo, m.ativo, e.ativo) IS NULL AND ai.email_indicado IS NOT NULL AND ai.email_indicado <> '' THEN NULL
+  WHEN COALESCE(u.ativo, false) OR COALESCE(m.ativo, false) OR COALESCE(e.ativo, false) THEN 'ativo'
+  WHEN COALESCE(u.ativo, m.ativo, e.ativo) IS NOT NULL THEN 'inativo'
+  ELSE ai.status
+END`;
+
 router.get("/indicados", async (req, res) => {
   try {
     const afiliadoId = requireAfiliado(req, res);
@@ -191,17 +189,11 @@ router.get("/indicados", async (req, res) => {
       SELECT ai.id, ai.afiliado_id, ai.usuario_indicado_id, ai.nome_indicado,
         ai.email_indicado, ai.tipo_indicado, ai.tipo_dispositivo, ai.bonus_valor,
         ai.criado_em,
-        CASE
-          WHEN u.id IS NULL AND ai.email_indicado IS NOT NULL
-            AND ai.email_indicado <> '' THEN NULL
-          WHEN u.id IS NOT NULL AND u.ativo = true THEN 'ativo'
-          WHEN u.id IS NOT NULL AND u.ativo = false THEN 'inativo'
-          ELSE ai.status
-        END AS status,
+        ${statusIndicadoSql} AS status,
         (SELECT SUM(ac.valor_comissao) FROM afiliado_comissoes ac
           WHERE ac.indicado_id = ai.id AND ac.status = 'aprovado') AS total_comissao
       FROM afiliado_indicacoes ai
-      LEFT JOIN usuarios u ON LOWER(u.email) = LOWER(ai.email_indicado)
+      ${cadastroIndicadoJoins}
       WHERE ai.afiliado_id = ${afiliadoId}
       ORDER BY ai.criado_em DESC LIMIT 100
     `)).rows;
@@ -573,6 +565,8 @@ router.get("/r/:codigo", async (req, res) => {
 router.post("/cadastrar-indicado", async (req, res) => {
   try {
     const { codigo, categoria, nome, whatsapp, email, senha } = req.body ?? {};
+    const genero = normalizarGenero(req.body?.genero);
+    await ensureViagemSchema();
     if (!codigo || !categoria || !nome || !whatsapp || !senha) {
       return res.status(400).json({ error: "Dados obrigatórios ausentes" });
     }
@@ -609,7 +603,7 @@ router.post("/cadastrar-indicado", async (req, res) => {
         const ins = (await db.execute(sql`
           INSERT INTO afiliados (usuario_id, codigo)
           VALUES (${u.id}, ${cod})
-          ON CONFLICT (usuario_id) DO UPDATE SET codigo = EXCLUDED.codigo
+          ON CONFLICT (usuario_id) DO UPDATE SET usuario_id = EXCLUDED.usuario_id
           RETURNING id
         `)).rows as any[];
         afiliadoId = ins[0].id;
@@ -617,27 +611,16 @@ router.post("/cadastrar-indicado", async (req, res) => {
       } else {
         // Tenta a partir de motoristas_app.codigo_referral → cria shadow user + afiliado
         const mRows = (await db.execute(sql`
-          SELECT id, nome, email, telefone, senha_pin
+          SELECT id, nome, email, telefone, senha_pin, codigo_referral
           FROM motoristas_app WHERE UPPER(codigo_referral) = ${cod} AND ativo = true LIMIT 1
         `)).rows as any[];
         if (mRows.length) {
-          const m = mRows[0];
-          const emailShadow = (m.email || `mot${m.id}@motorista.gotaxi`).toLowerCase();
-          let shadow = (await db.execute(sql`
-            SELECT id, nome FROM usuarios WHERE LOWER(email) = ${emailShadow} OR ${telefoneNormalizadoSql("telefone")} = ${normalizarTelefone(m.telefone)} LIMIT 1
-          `)).rows as any[];
-          if (!shadow.length) {
-            shadow = (await db.execute(sql`
-              INSERT INTO usuarios (nome, email, senha_hash, telefone, empresa_id, papel, ativo)
-              VALUES (${m.nome}, ${emailShadow}, ${String(m.senha_pin)}, ${normalizarTelefone(m.telefone)}, 1, 'cliente', true)
-              RETURNING id, nome
-            `)).rows as any[];
-          }
+          const shadow = [await usuarioSombraMotorista(mRows[0])];
           const uid = shadow[0].id;
           const ins = (await db.execute(sql`
             INSERT INTO afiliados (usuario_id, codigo)
             VALUES (${uid}, ${cod})
-            ON CONFLICT (usuario_id) DO UPDATE SET codigo = EXCLUDED.codigo
+            ON CONFLICT (usuario_id) DO UPDATE SET usuario_id = EXCLUDED.usuario_id
             RETURNING id
           `)).rows as any[];
           afiliadoId = ins[0].id;
@@ -678,8 +661,8 @@ router.post("/cadastrar-indicado", async (req, res) => {
 
       const emailFinal = email?.trim() ? email.trim().toLowerCase() : null;
       const novo = (await db.execute(sql`
-        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status)
-        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'motorista', ${cod}, true, 'pendente')
+        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status, genero)
+        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'motorista', ${cod}, true, 'pendente', ${genero})
         RETURNING id
       `)).rows as any[];
       const novoId = novo[0].id;
@@ -696,8 +679,8 @@ router.post("/cadastrar-indicado", async (req, res) => {
 
       const emailFinal = email?.trim() ? email.trim().toLowerCase() : null;
       const novo = (await db.execute(sql`
-        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status)
-        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'delivery', ${cod}, true, 'pendente')
+        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status, genero)
+        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'delivery', ${cod}, true, 'pendente', ${genero})
         RETURNING id
       `)).rows as any[];
       const novoId = novo[0].id;
@@ -715,8 +698,8 @@ router.post("/cadastrar-indicado", async (req, res) => {
 
       const emailFinal = email?.trim() ? email.trim().toLowerCase() : null;
       const novo = (await db.execute(sql`
-        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status)
-        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'entregador', ${cod}, true, 'pendente')
+        INSERT INTO motoristas_app (nome, telefone, senha_pin, email, tipo_profissional, indicado_por, ativo, status, genero)
+        VALUES (${nome.trim()}, ${telefoneNum}, ${String(senha)}, ${emailFinal}, 'entregador', ${cod}, true, 'pendente', ${genero})
         RETURNING id
       `)).rows as any[];
       const novoId = novo[0].id;
@@ -827,24 +810,37 @@ router.get("/videos", async (req, res) => {
   } catch (err) { console.error(err); res.status(500).json({ error: "server_error" }); }
 });
 
-// ── Financeiro dos motoristas/boys indicados pelo afiliado ───────────────────
-async function codigoDoAfiliado(afiliadoId: number): Promise<string | null> {
-  const r = (await db.execute(sql`SELECT codigo FROM afiliados WHERE id = ${afiliadoId}`)).rows[0] as any;
-  return r?.codigo ? String(r.codigo) : null;
-}
+// ── Financeiro: quanto cada indicado gerou de comissão para o afiliado ─────
+const COMISSAO_VALIDA = sql`ac.status NOT IN ('cancelado', 'rejeitado')`;
 
 router.get("/financeiro-indicados", async (req, res) => {
   try {
     const afiliadoId = requireAfiliado(req, res);
     if (!afiliadoId) return;
-    const codigo = await codigoDoAfiliado(afiliadoId);
-    if (!codigo) { res.json({ periodo: lerPeriodo(req.query), profissionais: [] }); return; }
     const { de, ate } = lerPeriodo(req.query);
-    const indicados = (await db.execute(sql`SELECT id, nome, tipo_profissional, cidade FROM motoristas_app
-      WHERE UPPER(TRIM(indicado_por)) = UPPER(TRIM(${codigo})) ORDER BY nome`)).rows as any[];
-    const profissionais = [];
-    for (const m of indicados) profissionais.push({ ...m, ...(await calcularFinanceiro(Number(m.id), de, ate)) });
-    res.json({ periodo: { de, ate }, profissionais });
+    const indicados = (await db.execute(sql`
+      SELECT ai.id, ai.nome_indicado AS nome, ai.tipo_indicado,
+        COUNT(ac.id)::int AS vendas,
+        COALESCE(SUM(ac.valor_transacao), 0)::float AS movimentado,
+        COALESCE(SUM(ac.valor_comissao * 100 / NULLIF(ac.percentual, 0)), 0)::float AS lucro_gotaxi,
+        COALESCE(SUM(ac.valor_comissao), 0)::float AS comissao
+      FROM afiliado_indicacoes ai
+      ${cadastroIndicadoJoins}
+      LEFT JOIN afiliado_comissoes ac ON ac.indicado_id = ai.id AND ac.afiliado_id = ai.afiliado_id
+        AND ${COMISSAO_VALIDA} AND ac.criado_em::date BETWEEN ${de}::date AND ${ate}::date
+      WHERE ai.afiliado_id = ${afiliadoId} AND ${statusIndicadoSql} IS NOT NULL
+      GROUP BY ai.id
+      ORDER BY comissao DESC, ai.nome_indicado
+    `)).rows;
+    const totais = (await db.execute(sql`
+      SELECT COALESCE(SUM(ac.valor_transacao), 0)::float AS movimentado,
+        COALESCE(SUM(ac.valor_comissao * 100 / NULLIF(ac.percentual, 0)), 0)::float AS lucro_gotaxi,
+        COALESCE(SUM(ac.valor_comissao), 0)::float AS comissao
+      FROM afiliado_comissoes ac
+      WHERE ac.afiliado_id = ${afiliadoId} AND ${COMISSAO_VALIDA}
+        AND ac.criado_em::date BETWEEN ${de}::date AND ${ate}::date
+    `)).rows[0];
+    res.json({ periodo: { de, ate }, totais, indicados });
   } catch (err) { console.error(err); res.status(500).json({ error: "server_error" }); }
 });
 
@@ -852,13 +848,20 @@ router.get("/financeiro-indicados/:id", async (req, res) => {
   try {
     const afiliadoId = requireAfiliado(req, res);
     if (!afiliadoId) return;
-    const codigo = await codigoDoAfiliado(afiliadoId);
     const id = Number(req.params.id);
-    const m = codigo ? (await db.execute(sql`SELECT id, nome, tipo_profissional FROM motoristas_app
-      WHERE id = ${id} AND UPPER(TRIM(indicado_por)) = UPPER(TRIM(${codigo}))`)).rows[0] : null;
-    if (!m) { res.status(404).json({ error: "not_found" }); return; }
     const { de, ate } = lerPeriodo(req.query);
-    res.json({ ...m, ...(await calcularFinanceiro(id, de, ate)), lista_despesas: await listarDespesas(id, de, ate) });
+    const vendas = (await db.execute(sql`
+      SELECT ac.id, ac.criado_em, ac.descricao, ac.tipo_evento, ac.status,
+        ac.valor_transacao::float AS movimentado,
+        (ac.valor_comissao * 100 / NULLIF(ac.percentual, 0))::float AS lucro_gotaxi,
+        ac.valor_comissao::float AS comissao
+      FROM afiliado_comissoes ac
+      WHERE ac.afiliado_id = ${afiliadoId} AND ac.indicado_id = ${id} AND ${COMISSAO_VALIDA}
+        AND ac.criado_em::date BETWEEN ${de}::date AND ${ate}::date
+      ORDER BY ac.criado_em DESC
+      LIMIT 200
+    `)).rows;
+    res.json({ vendas });
   } catch (err) { console.error(err); res.status(500).json({ error: "server_error" }); }
 });
 

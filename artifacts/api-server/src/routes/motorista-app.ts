@@ -19,6 +19,7 @@ import { gerarComissaoCliente, resolveAfiliadoByCode } from "../lib/comissaoAfil
 import { ensureViagemSchema, fotoMotoristaObrigatoria, liberarTaxasReservadas, normalizarGenero, quitarTaxas, taxasCobradasNaSemana } from "../lib/viagemMulher";
 import { requireAdmin } from "../lib/adminAuth";
 import { divisaoCarteira, divisaoServico, liquidoServico, pctApp } from "../lib/divisaoCarteira";
+import { enviarFcmV1, fcmV1Configurado } from "../lib/fcmV1";
 
 const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -145,6 +146,9 @@ async function ensureTable() {
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS indicado_por VARCHAR(20)`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_direto BOOLEAN NOT NULL DEFAULT true`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_app BOOLEAN NOT NULL DEFAULT true`);
+  await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_entregas BOOLEAN NOT NULL DEFAULT false`);
+  await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS lider_cidade BOOLEAN NOT NULL DEFAULT false`);
+  await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS fcm_canal TEXT`);
   await db.execute(sql`
     UPDATE motoristas_app SET
       codigo_referral = UPPER(LEFT(REGEXP_REPLACE(nome, '[^A-Za-z0-9]', '', 'g'), 4)) || LPAD(id::text, 4, '0')
@@ -470,6 +474,21 @@ export async function upsertRepasseSemana(profissionalId: number, tipoProfission
           AND cs.criado_em >= ${semanaInicio}::date AND cs.criado_em < (${semanaFim}::date + INTERVAL '1 day')
       `)).rows[0] as any)?.total ?? 0);
       totalTaxavel = Math.max(0, totalGanhos - totalPagoApp - (taxasCancelamento - taxasPagoApp));
+      // Motorista que também faz entregas: soma as entregas (mesma regra dos entregadores).
+      const rEnt = (await db.execute(sql`
+        SELECT
+          COALESCE(SUM(CASE WHEN COALESCE(payment_source, 'direto') NOT IN ('wallet', 'mercado_pago')
+                            THEN valor_estimado ELSE 0 END), 0) AS taxavel,
+          COALESCE(SUM(valor_estimado), 0) AS total_entrega
+        FROM entregas_solicitadas
+        WHERE status = 'finalizada'
+          AND profissional_id = ${profissionalId}
+          AND pedido_pdv_id IS NULL AND COALESCE(tipo_servico,'') <> 'delivery'
+          AND criado_em >= ${semanaInicio}::date
+          AND criado_em < (${semanaFim}::date + INTERVAL '1 day')
+      `)).rows[0] as any;
+      totalGanhos += Number(rEnt?.total_entrega ?? 0);
+      totalTaxavel += Number(rEnt?.taxavel ?? 0);
     }
   } catch (e) {
     console.error("upsertRepasseSemana sum error:", e);
@@ -536,7 +555,7 @@ router.post("/login", async (req: Request, res: Response) => {
              doc_cnh_status, doc_veiculo_status, doc_selfie_status,
              percentual_repasse, saldo, total_ganhos, total_corridas, avaliacao_media, criado_em,
               status_repasse, pix_tipo, pix_chave, pix_imagem_url, codigo_referral,
-              aceita_pagamento_direto, aceita_pagamento_app
+              aceita_pagamento_direto, aceita_pagamento_app, aceita_entregas
       FROM motoristas_app WHERE ${telefoneNormalizadoSql("telefone")} = ${normalizarTelefone(telefone)} AND senha_pin = ${String(pin)} AND ativo = true
     `);
     if (!rows.rows.length) return res.status(401).json({ error: "Telefone ou PIN incorretos" });
@@ -581,7 +600,7 @@ router.get("/perfil", async (req: Request, res: Response) => {
              doc_cnh_status, doc_veiculo_status, doc_selfie_status,
              percentual_repasse, saldo, total_ganhos, total_corridas, avaliacao_media, criado_em,
               status_repasse, pix_tipo, pix_chave, pix_imagem_url, codigo_referral,
-              aceita_pagamento_direto, aceita_pagamento_app
+              aceita_pagamento_direto, aceita_pagamento_app, aceita_entregas
       FROM motoristas_app WHERE id = ${motoristaId}
     `);
     if (!rows.rows.length) return res.status(404).json({ error: "Motorista não encontrado" });
@@ -597,13 +616,13 @@ router.get("/perfil", async (req: Request, res: Response) => {
 
 // ── PUT /preferencias — gênero (definido uma vez) e quem a motorista aceita levar ──
 router.put("/preferencias", async (req: Request, res: Response) => {
-  await ensureTable();
-  await ensureViagemSchema();
   const motoristaId = getMotoristaId(req);
-  if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
+  if (!motoristaId) return res.status(401).json({ error: "Não autenticado", message: "Sessão expirada. Saia e entre de novo no app." });
   try {
+    await ensureTable();
+    await ensureViagemSchema();
     const atual = (await db.execute(sql`SELECT genero, tipo_profissional FROM motoristas_app WHERE id = ${motoristaId}`)).rows[0] as any;
-    if (!atual) return res.status(404).json({ error: "Motorista não encontrado" });
+    if (!atual) return res.status(404).json({ error: "Motorista não encontrado", message: "Cadastro não encontrado. Saia e entre de novo no app." });
     let genero = normalizarGenero(atual.genero);
     if (req.body?.genero !== undefined) {
       const novo = normalizarGenero(req.body.genero);
@@ -622,11 +641,15 @@ router.put("/preferencias", async (req: Request, res: Response) => {
       }
       await db.execute(sql`UPDATE motoristas_app SET aceita_passageiros = ${ap} WHERE id = ${motoristaId}`);
     }
-    const out = (await db.execute(sql`SELECT genero, aceita_passageiros FROM motoristas_app WHERE id = ${motoristaId}`)).rows[0];
+    if (req.body?.aceita_entregas !== undefined) {
+      if (atual.tipo_profissional !== "motorista") return res.status(403).json({ error: "somente_motorista", message: "Opção disponível apenas para motoristas." });
+      await db.execute(sql`UPDATE motoristas_app SET aceita_entregas = ${req.body.aceita_entregas === true} WHERE id = ${motoristaId}`);
+    }
+    const out = (await db.execute(sql`SELECT genero, aceita_passageiros, aceita_entregas FROM motoristas_app WHERE id = ${motoristaId}`)).rows[0];
     return res.json(out);
   } catch (err) {
     console.error("PUT /preferencias error:", err);
-    return res.status(500).json({ error: "Erro ao salvar" });
+    return res.status(500).json({ error: "Erro ao salvar", message: "Erro no servidor ao salvar. Tente de novo em instantes." });
   }
 });
 
@@ -669,6 +692,39 @@ router.patch("/admin/:id/pin", requireAdmin, async (req: Request, res: Response)
     return res.json({ ok: true });
   } catch (e) {
     console.error("admin pin error:", e);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
+// Líder da cidade: só 1 motorista por cidade/UF; marcar outro tira o selo do anterior.
+router.patch("/admin/:id/lider", requireAdmin, async (req: Request, res: Response) => {
+  await ensureTable();
+  const id = parseInt(String(req.params.id));
+  if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: "ID inválido" });
+  const lider = req.body?.lider === true;
+  try {
+    const resultado = await db.transaction(async tx => {
+      const r = await tx.execute(sql`SELECT id, TRIM(cidade) AS cidade, UPPER(TRIM(COALESCE(estado, ''))) AS uf
+        FROM motoristas_app WHERE id = ${id} AND tipo_profissional = 'motorista' FOR UPDATE`);
+      const m = r.rows[0] as any;
+      if (!m) return { status: 404, body: { error: "Motorista não encontrado" } };
+      if (!lider) {
+        await tx.execute(sql`UPDATE motoristas_app SET lider_cidade = false WHERE id = ${id}`);
+        return { status: 200, body: { ok: true, lider: false, substituido: null } };
+      }
+      if (!m.cidade) return { status: 400, body: { error: "Motorista sem cidade no cadastro" } };
+      const cidade = String(m.cidade).toLowerCase();
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`lider:${cidade}|${m.uf}`}))`);
+      const antes = await tx.execute(sql`UPDATE motoristas_app SET lider_cidade = false
+        WHERE lider_cidade AND id <> ${id} AND tipo_profissional = 'motorista'
+          AND LOWER(TRIM(COALESCE(cidade, ''))) = ${cidade} AND UPPER(TRIM(COALESCE(estado, ''))) = ${m.uf}
+        RETURNING id, nome`);
+      await tx.execute(sql`UPDATE motoristas_app SET lider_cidade = true WHERE id = ${id}`);
+      return { status: 200, body: { ok: true, lider: true, substituido: antes.rows[0] ?? null } };
+    });
+    return res.status(resultado.status).json(resultado.body);
+  } catch (e) {
+    console.error("admin lider error:", e);
     return res.status(500).json({ error: "server_error" });
   }
 });
@@ -804,11 +860,12 @@ async function updateMotoristaElegibilidade(motoristaId: number, modeloNome: str
 router.patch("/fcm-token", async (req: Request, res: Response) => {
   const motoristaId = getMotoristaId(req);
   if (!motoristaId) return res.status(401).json({ error: "unauthorized" });
-  const { token } = req.body;
+  const { token, canal } = req.body;
   if (!token) return res.status(400).json({ error: "token required" });
+  const canalSql = canal === CANAL_CHAMADA ? `'${CANAL_CHAMADA}'` : "NULL";
   try {
     await ensureTable();
-    await db.execute(sql.raw(`UPDATE motoristas_app SET fcm_token = '${esc(token)}' WHERE id = ${motoristaId}`));
+    await db.execute(sql.raw(`UPDATE motoristas_app SET fcm_token = '${esc(token)}', fcm_canal = ${canalSql} WHERE id = ${motoristaId}`));
     return res.json({ ok: true });
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
@@ -840,7 +897,7 @@ router.post("/excluir-conta", async (req: Request, res: Response) => {
     await db.execute(sql`
       UPDATE motoristas_app SET
         nome = 'Conta excluída', telefone = ${`excluido-${motoristaId}`},
-        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false,
+        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false, lider_cidade = false,
         doc_cnh = NULL, doc_veiculo = NULL, doc_selfie = NULL, doc_antecedentes = NULL, doc_rg = NULL
       WHERE id = ${motoristaId}
     `);
@@ -894,6 +951,9 @@ router.put("/perfil", async (req: Request, res: Response) => {
       UPDATE motoristas_app SET
         nome = COALESCE(${nome || null}, nome),
         email = COALESCE(${email || null}, email),
+        lider_cidade = lider_cidade
+          AND LOWER(TRIM(COALESCE(${cidade || null}, cidade, ''))) = LOWER(TRIM(COALESCE(cidade, '')))
+          AND UPPER(TRIM(COALESCE(${estado || null}, estado, ''))) = UPPER(TRIM(COALESCE(estado, ''))),
         cidade = COALESCE(${cidade || null}, cidade),
         estado = COALESCE(${estado || null}, estado),
         veiculo_marca = COALESCE(${veiculo_marca || null}, veiculo_marca),
@@ -1017,6 +1077,22 @@ router.get("/ganhos", async (req: Request, res: Response) => {
         LIMIT 50
       `);
       corridasRaw = corridasRows.rows as any[];
+      // Motorista que também faz entregas
+      await ensureEntregasTable();
+      const entregasRows = await db.execute(sql`
+        SELECT id, cliente_nome,
+               coleta_endereco AS origem_endereco, entrega_endereco AS destino_endereco,
+               valor_estimado AS valor, distancia_entrega_km AS distancia_km,
+               categoria_nome, criado_em, COALESCE(payment_source, 'direto') AS payment_source, forma_pagamento,
+               false AS is_isento_taxa
+        FROM entregas_solicitadas
+        WHERE status = 'finalizada' AND profissional_id = ${motoristaId}
+          AND pedido_pdv_id IS NULL
+          AND COALESCE(tipo_servico, '') <> 'delivery'
+        ORDER BY criado_em DESC
+        LIMIT 50
+      `);
+      corridasRaw = [...corridasRaw, ...(entregasRows.rows as any[])];
     }
 
     // ── Inclui também as entregas vindas do PDV (pizzarias/lojas) ──
@@ -1231,6 +1307,49 @@ router.delete("/despesas/:id", async (req: Request, res: Response) => {
   }
 });
 
+// ── GET /mapa-chamadas ─────────────────────────────────────────────────────────
+// Pedidos de corrida e entrega da última hora perto do profissional, agrupados
+// em quadrados de ~1 km (só o centro do quadrado, nunca o endereço do cliente).
+router.get("/mapa-chamadas", async (req: Request, res: Response) => {
+  const motoristaId = getMotoristaId(req);
+  if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
+  try {
+    let lat = Number(req.query.lat);
+    let lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      const r = await db.execute(sql`SELECT lat, lng FROM motoristas_app WHERE id = ${motoristaId}`);
+      const m = r.rows[0] as any;
+      lat = Number(m?.lat); lng = Number(m?.lng);
+      if (!m || m.lat == null || !Number.isFinite(lat) || !Number.isFinite(lng)) return res.json([]);
+    }
+    // Filtra pelos quadrados de ~1 km, não pelo ponto exato, para não revelar a posição do pedido.
+    const centroLat = Math.round(lat * 100) / 100;
+    const centroLng = Math.round(lng * 100) / 100;
+    const r = await db.execute(sql`
+      WITH pts AS (
+        SELECT lat_origem::float AS lat, lng_origem::float AS lng FROM corridas
+         WHERE criado_em > NOW() - INTERVAL '60 minutes' AND lat_origem IS NOT NULL AND lng_origem IS NOT NULL
+        UNION ALL
+        SELECT coleta_lat::float, coleta_lng::float FROM entregas
+         WHERE criado_em > NOW() - INTERVAL '60 minutes' AND coleta_lat IS NOT NULL AND coleta_lng IS NOT NULL
+      )
+      , grupos AS (
+        SELECT ROUND(lat::numeric, 2)::float AS lat, ROUND(lng::numeric, 2)::float AS lng FROM pts
+      )
+      SELECT lat, lng, COUNT(*)::int AS total
+        FROM grupos
+       WHERE ABS(lat - ${centroLat}) < 0.15 AND ABS(lng - ${centroLng}) < 0.15
+       GROUP BY 1, 2
+       ORDER BY total DESC
+       LIMIT 60
+    `);
+    return res.json(r.rows);
+  } catch (err) {
+    console.error("[mapa-chamadas]", err);
+    return res.status(500).json({ error: "Erro ao carregar o mapa de chamadas" });
+  }
+});
+
 // ── GET /stats ─────────────────────────────────────────────────────────────────
 router.get("/stats", async (req: Request, res: Response) => {
   await ensureTable();
@@ -1264,6 +1383,16 @@ router.get("/stats", async (req: Request, res: Response) => {
         WHERE status = 'finalizada' AND motorista_id = ${motoristaId}
       `);
       corridas = rows.rows as any[];
+      // Motorista que também faz entregas
+      await ensureEntregasTable();
+      const ent = await db.execute(sql`
+        SELECT valor_estimado AS valor, criado_em, COALESCE(payment_source, 'direto') AS payment_source, forma_pagamento, false AS is_isento_taxa
+        FROM entregas_solicitadas
+        WHERE status = 'finalizada' AND profissional_id = ${motoristaId}
+          AND pedido_pdv_id IS NULL
+          AND COALESCE(tipo_servico, '') <> 'delivery'
+      `);
+      corridas = [...corridas, ...(ent.rows as any[])];
     }
 
     // ── Inclui também as entregas vindas do PDV (pizzarias/lojas) ──
@@ -1346,6 +1475,7 @@ router.get("/admin/list", requireAdmin, async (req: Request, res: Response) => {
              m.tipo_veiculo, m.veiculo_marca, m.veiculo_modelo, m.veiculo_ano, m.veiculo_placa,
              m.doc_cnh_status, m.doc_veiculo_status, m.doc_selfie_status,
              m.total_corridas, m.avaliacao_media, m.criado_em,
+             TRIM(m.cidade) AS cidade, UPPER(TRIM(m.estado)) AS estado, m.lider_cidade,
              COALESCE(
                json_agg(json_build_object('categoria_id', mc.categoria_id, 'categoria_nome', mc.categoria_nome) ORDER BY mc.categoria_id)
                FILTER (WHERE mc.categoria_id IS NOT NULL), '[]'
@@ -1444,24 +1574,30 @@ router.post("/repasse/comprovante", upload.single("file"), async (req: Request, 
 const genericUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 },
+  // A câmera de alguns Android informa tipos como "image/jpg" ou nenhum tipo;
+  // o conteúdo real do arquivo é conferido em uploadImageToGCS.
   fileFilter: (_req, file, callback) => {
-    const allowed = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
-    callback(null, allowed.includes(file.mimetype));
+    const t = String(file.mimetype || "").toLowerCase();
+    callback(null, !t || t.startsWith("image/") || t === "application/pdf" || t === "application/octet-stream");
   },
 });
 
 // ── POST /upload ────────────────────────────────────────────────────────────
-router.post("/upload", genericUpload.single("file"), async (req: Request, res: Response) => {
-  const motoristaId = getMotoristaId(req);
-  if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
-  if (!req.file) return res.status(400).json({ error: "no_file" });
-  try {
-    const url = await uploadImageToGCS(req.file.buffer, req.file.originalname, "docs");
-    return res.json({ url, filename: url.split("/").pop() });
-  } catch (err) {
-    console.error("upload error:", err);
-    return res.status(500).json({ error: "Erro ao enviar arquivo" });
-  }
+router.post("/upload", (req: Request, res: Response) => {
+  genericUpload.single("file")(req, res, async (err: any) => {
+    const motoristaId = getMotoristaId(req);
+    if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
+    if (err) return res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "O arquivo deve ter até 15 MB." : "Erro no envio do arquivo." });
+    if (!req.file) return res.status(400).json({ error: "no_file" });
+    try {
+      const url = await uploadImageToGCS(req.file.buffer, req.file.originalname, "docs");
+      return res.json({ url, filename: url.split("/").pop() });
+    } catch (e: any) {
+      if (e?.message === "unsupported_file_type") return res.status(400).json({ error: "Envie uma foto (JPG, PNG, WEBP, HEIC) ou PDF." });
+      console.error("upload error:", e);
+      return res.status(500).json({ error: "Erro ao enviar arquivo" });
+    }
+  });
 });
 
 // ── GET /admin/documentos — Motoristas ─────────────────────────────────────
@@ -1779,7 +1915,7 @@ router.post("/corrida/:id/finalizar", async (req: Request, res: Response) => {
       const cliente = await resolveClienteComissao(corrida?.customer_id, null, corrida?.passageiro_telefone);
       // Corridas corporativas são comissionadas apenas quando o fluxo
       // corporativo confirma o valor final, não nesta etapa operacional.
-      if (cliente && corrida?.forma_pagamento !== "corporativo") await gerarComissaoCliente({ usuarioId: cliente.id, usuarioEmail: cliente.email, usuarioTelefone: cliente.telefone, valor: corrida?.valor, tipoEvento: "corrida", referenciaId: Number(finalized.corrida_id), descricao: `Corrida #${finalized.corrida_id}` });
+      if (corrida?.forma_pagamento !== "corporativo") await gerarComissaoCliente({ usuarioId: cliente?.id ?? null, usuarioEmail: cliente?.email, usuarioTelefone: cliente?.telefone, valor: corrida?.valor, tipoEvento: "corrida", referenciaId: Number(finalized.corrida_id), descricao: `Corrida #${finalized.corrida_id}`, motoristaId });
     } catch (commErr) { console.error("[corrida/finalizar] comissão erro:", commErr); }
     return res.json({ ok: true, valor: finalized.valor, duplicate: finalized.duplicate, paymentStatus: prePayment ? (prePayment.status === "approved" ? "pago" : "pendente") : "direto", paymentSource: finalized.payment_source, pix: prePayment?.pix ?? null });
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
@@ -1889,7 +2025,7 @@ router.post("/pdv/entrega/:id/entregue", async (req: Request, res: Response) => 
     try {
       if (pedido.modulo !== "ecommerce") {
         const cliente = await resolveClienteComissao(null, null, pedido.cliente_whatsapp);
-        if (cliente) await gerarComissaoCliente({ usuarioId: cliente.id, usuarioEmail: cliente.email, usuarioTelefone: cliente.telefone, valor: Number(pedido.total || pedido.taxa_entrega || 0), tipoEvento: pedido.modulo === "food" ? "pedido_food" : "pedido_pdv", origemEvento: "pedidos_pdv", referenciaId: pedidoId, descricao: `Pedido delivery #${pedidoId}` });
+        await gerarComissaoCliente({ usuarioId: cliente?.id ?? null, usuarioEmail: cliente?.email, usuarioTelefone: cliente?.telefone, valor: Number(pedido.total || pedido.taxa_entrega || 0), tipoEvento: pedido.modulo === "food" ? "pedido_food" : "pedido_pdv", origemEvento: "pedidos_pdv", referenciaId: pedidoId, descricao: `Pedido delivery #${pedidoId}` });
       }
     } catch (commErr) { console.error("[pdv/entrega] comissão erro:", commErr); }
     return res.json({ ok: true });
@@ -1915,7 +2051,21 @@ router.post("/pdv/entrega/:id/recusar", async (req: Request, res: Response) => {
 });
 
 // ── FCM push notification sender ─────────────────────────────────────────────
+// Canal com toque de chamada longo; só existe no Pro que envia canal = CANAL_CHAMADA ao registrar o token.
+const CANAL_CHAMADA = "chamada_corrida";
+
+async function canalDoToken(fcmToken: string): Promise<string> {
+  try {
+    const r = await db.execute(sql`SELECT fcm_canal FROM motoristas_app WHERE fcm_token = ${fcmToken} LIMIT 1`);
+    if ((r.rows[0] as any)?.fcm_canal === CANAL_CHAMADA) return CANAL_CHAMADA;
+  } catch {}
+  return "corrida_channel";
+}
+
 export async function sendFcmNotification(fcmToken: string, title: string, body: string, data: Record<string, string> = {}) {
+  if (!fcmToken) return;
+  const canal = await canalDoToken(fcmToken);
+  if (fcmV1Configurado()) return enviarFcmV1(fcmToken, title, body, data, canal);
   const serverKey = process.env.FIREBASE_SERVER_KEY;
   if (!serverKey || !fcmToken) return;
   try {
@@ -1925,14 +2075,14 @@ export async function sendFcmNotification(fcmToken: string, title: string, body:
       notification: {
         title,
         body,
-        sound: "default",
-        android_channel_id: "corrida_channel",
+        sound: canal === CANAL_CHAMADA ? CANAL_CHAMADA : "default",
+        android_channel_id: canal,
       },
       android: {
         priority: "high",
         notification: {
-          channel_id: "corrida_channel",
-          sound: "default",
+          channel_id: canal,
+          sound: canal === CANAL_CHAMADA ? CANAL_CHAMADA : "default",
           default_vibrate_timings: false,
           vibrate_timings_millis: [0, 500, 300, 500, 300, 500],
           notification_priority: "PRIORITY_MAX",
@@ -2039,7 +2189,7 @@ router.post("/corrida/simular", requireAdmin, async (req: Request, res: Response
 });
 
 // ── ENTREGAS SOLICITADAS ────────────────────────────────────────────────────
-async function ensureEntregasTable() {
+export async function ensureEntregasTable() {
   await db.execute(sql.raw(`
     CREATE TABLE IF NOT EXISTS entregas_solicitadas (
       id SERIAL PRIMARY KEY,
@@ -2153,6 +2303,8 @@ router.get("/entrega-pendente", async (req: Request, res: Response) => {
       FROM entregas_solicitadas es
       JOIN motoristas_app ma ON ma.id = es.profissional_id
       WHERE es.profissional_id = ${motoristaId} AND es.status = 'aguardando'
+        AND (ma.tipo_profissional <> 'motorista' OR NOT EXISTS (SELECT 1 FROM corridas_solicitadas ca
+          WHERE ca.motorista_id = ${motoristaId} AND ca.status IN ('aceita', 'em_andamento', 'finalizando_pagamento') AND ca.criado_em > NOW() - INTERVAL '12 hours'))
         AND (
           (COALESCE(es.payment_source, 'direto') = 'direto' AND ma.aceita_pagamento_direto = true)
           OR (es.payment_source IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true AND EXISTS (SELECT 1 FROM motorista_mercado_pago_connections mp WHERE mp.motorista_id = ma.id AND mp.status = 'active' AND (mp.expires_at > NOW() OR mp.encrypted_refresh_token IS NOT NULL)))
@@ -2380,7 +2532,7 @@ router.post("/entrega/:id/finalizar", async (req: Request, res: Response) => {
         FROM entregas WHERE id = ${Number(reserved.entrega_id)} LIMIT 1`);
       const entrega = clienteRows.rows[0] as any;
       const cliente = await resolveClienteComissao(entrega?.customer_id, null, entrega?.remetente_telefone);
-      if (cliente) await gerarComissaoCliente({ usuarioId: cliente.id, usuarioEmail: cliente.email, usuarioTelefone: cliente.telefone, valor: entrega?.valor, tipoEvento: "entrega", referenciaId: Number(reserved.entrega_id), descricao: `Entrega #${reserved.entrega_id}` });
+      await gerarComissaoCliente({ usuarioId: cliente?.id ?? null, usuarioEmail: cliente?.email, usuarioTelefone: cliente?.telefone, valor: entrega?.valor, tipoEvento: "entrega", referenciaId: Number(reserved.entrega_id), descricao: `Entrega #${reserved.entrega_id}`, motoristaId });
     } catch (commErr) { console.error("[entrega/finalizar] comissão erro:", commErr); }
     return res.json({ ok: true, paymentSource: source, paymentStatus: prePayment ? (prePayment.status === "approved" ? "pago" : "pendente") : "direto", pix: prePayment?.pix ?? null });
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
@@ -2837,13 +2989,17 @@ router.post("/status-online", async (req: Request, res: Response) => {
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
 
+const RAIO_ENTREGA_MOTORISTA_KM = 20;
+
 // Dispatch a customer-created entrega to all active entregadores
 export async function dispatchEntregaToEntregadores(entrega: any): Promise<{ dispatched: number }> {
   try {
     await ensureEntregasTable();
     const moto = await db.execute(sql.raw(`
-      SELECT id, fcm_token, lat, lng FROM motoristas_app
-      WHERE tipo_profissional IN ('entregador','delivery') AND ativo = true
+      SELECT id, tipo_profissional, fcm_token, lat, lng FROM motoristas_app
+      WHERE ativo = true
+        AND (tipo_profissional IN ('entregador','delivery')
+          OR (tipo_profissional = 'motorista' AND aceita_entregas = true AND status = 'aprovado' AND online = true))
         AND (
           (COALESCE('${esc(String(entrega.payment_source || "direto"))}', 'direto') = 'direto' AND aceita_pagamento_direto = true)
           OR ('${esc(String(entrega.payment_source || "direto"))}' IN ('mercado_pago', 'wallet') AND aceita_pagamento_app = true AND EXISTS (SELECT 1 FROM motorista_mercado_pago_connections mp WHERE mp.motorista_id = motoristas_app.id AND mp.status = 'active' AND (mp.expires_at > NOW() OR mp.encrypted_refresh_token IS NOT NULL)))
@@ -2875,7 +3031,13 @@ export async function dispatchEntregaToEntregadores(entrega: any): Promise<{ dis
         const x = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
         distMot = Math.round(2 * R * Math.asin(Math.sqrt(x)) * 10) / 10;
         tempoMot = Math.max(1, Math.round(distMot * 2));
+      } else if (m.tipo_profissional === "motorista") {
+        continue;
       }
+      // Motorista com a chave Entregas só recebe entregas perto dele.
+      if (m.tipo_profissional === "motorista" && distMot > RAIO_ENTREGA_MOTORISTA_KM) continue;
+      distMot = Math.min(distMot, 999);
+      tempoMot = Math.min(tempoMot, 99999);
 
       await db.execute(sql.raw(`
         UPDATE entregas_solicitadas SET status = 'cancelada'

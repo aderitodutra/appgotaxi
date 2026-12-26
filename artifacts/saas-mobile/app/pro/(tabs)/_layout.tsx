@@ -4,7 +4,7 @@ import { Text, View, StyleSheet, Alert, Platform } from "react-native";
 import Constants from "expo-constants";
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useProAuth, PRO_COLORS, PRO_JOB, PRO_ICONS } from "@/context/ProAuthContext";
+import { useProAuth, PRO_COLORS, PRO_JOB, PRO_ICONS, marcarProTabsMontadas } from "@/context/ProAuthContext";
 import RideRequestOverlay from "@/components/RideRequestOverlay";
 import GeneroProGate from "@/components/GeneroProGate";
 import { recuperarFotoPendente } from "@/components/FotoPerfilPro";
@@ -46,6 +46,30 @@ function TabIcon({ icon, label, color }: { icon: React.ReactNode; label: string;
   );
 }
 
+const CANAL_CHAMADA = "chamada_corrida";
+
+// Para o toque de chamada quando a corrida/entrega já está na tela do Pro.
+async function fecharAvisosDeChamada(oferta?: any): Promise<void> {
+  if (!Notifications || Platform.OS === "web") return;
+  try {
+    const avisos = await Notifications.getPresentedNotificationsAsync();
+    for (const n of avisos) {
+      const d = n?.request?.content?.data || {};
+      const titulo = String(n?.request?.content?.title || "").toLowerCase();
+      // Aviso de pedido do PDV: só fecha o do pedido que está na tela.
+      if (d.pedido_id || d.type === "nova_entrega_pdv") {
+        if (oferta?.pedido_pdv_id && String(oferta.pedido_pdv_id) === String(d.pedido_id)) {
+          await Notifications.dismissNotificationAsync(n.request.identifier);
+        }
+        continue;
+      }
+      if (d.corrida_id || d.entrega_id || /^\W*(nova corrida|nova entrega( —|$)|novo delivery)/.test(titulo)) {
+        await Notifications.dismissNotificationAsync(n.request.identifier);
+      }
+    }
+  } catch {}
+}
+
 const EXPO_PROJECT_ID = String(Constants.expoConfig?.extra?.eas?.projectId || "");
 
 async function registerForPushNotifications(): Promise<string | null> {
@@ -60,6 +84,21 @@ async function registerForPushNotifications(): Promise<string | null> {
         sound: "default",
         enableVibrate: true,
         bypassDnd: true,
+      });
+      // Canal com toque de chamada de ~30 s no volume de toque do celular.
+      await Notifications.setNotificationChannelAsync(CANAL_CHAMADA, {
+        name: "Chamadas de corrida e entrega",
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 800, 400, 800, 400, 800, 400, 800],
+        lightColor: "#1DB954",
+        sound: "chamada_corrida.wav",
+        audioAttributes: {
+          usage: Notifications.AndroidAudioUsage.NOTIFICATION_RINGTONE,
+          contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+        },
+        enableVibrate: true,
+        bypassDnd: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       });
     }
 
@@ -118,8 +157,13 @@ export default function ProTabsLayout() {
 
   const [corridaPendente, setCorridaPendente] = useState<any>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const currentCorridaId = useRef<number | null>(null);
+  const currentCorridaId = useRef<string | null>(null);
   const notifListener = useRef<any>(null);
+
+  useEffect(() => {
+    marcarProTabsMontadas(true);
+    return () => marcarProTabsMontadas(false);
+  }, []);
 
   // Register push tokens once on login
   useEffect(() => {
@@ -135,7 +179,7 @@ export default function ProTabsLayout() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${proUser.token}`,
           },
-          body: JSON.stringify({ token: pushToken }),
+          body: JSON.stringify({ token: pushToken, canal: Platform.OS === "android" ? CANAL_CHAMADA : undefined }),
         });
       } catch {}
     });
@@ -168,17 +212,27 @@ export default function ProTabsLayout() {
   }, [proUser?.token]);
 
   const isEntregador = tipo === "entregador" || tipo === "delivery";
-  const pendingEndpoint = isEntregador ? "entrega-pendente" : "corrida-pendente";
+  const motoristaFazEntregas = tipo === "motorista" && !!proUser?.aceita_entregas;
+
+  const buscarPendente = async (endpoint: string) => {
+    const res = await fetch(`${API_BASE}/motorista-app/${endpoint}`, {
+      headers: { Authorization: `Bearer ${proUser!.token}` },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  };
 
   const fetchCorrida = async () => {
     if (!proUser?.token) return;
     try {
-      const res = await fetch(`${API_BASE}/motorista-app/${pendingEndpoint}`, {
-        headers: { Authorization: `Bearer ${proUser.token}` },
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      const newId = data?.id ?? null;
+      let data: any = await buscarPendente(isEntregador ? "entrega-pendente" : "corrida-pendente");
+      if (isEntregador && data?.id) data = { ...data, _entrega: true };
+      if (!data?.id && motoristaFazEntregas) {
+        const ent = await buscarPendente("entrega-pendente");
+        if (ent?.id) data = { ...ent, _entrega: true };
+      }
+      const newId = data?.id ? `${data._entrega ? "e" : "c"}:${data.id}` : null;
+      if (newId) fecharAvisosDeChamada(data);
       if (newId !== currentCorridaId.current) {
         currentCorridaId.current = newId;
         setCorridaPendente(data);
@@ -196,11 +250,13 @@ export default function ProTabsLayout() {
     fetchCorrida();
     pollRef.current = setInterval(fetchCorrida, POLL_INTERVAL);
     return () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
-  }, [proUser?.token, online]);
+  }, [proUser?.token, online, motoristaFazEntregas]);
 
   const handleAceitar = async (id: number) => {
+    fecharAvisosDeChamada(corridaPendente);
+    const ehEntrega = isEntregador || !!corridaPendente?._entrega;
     try {
-      const endpoint = isEntregador
+      const endpoint = ehEntrega
         ? `${API_BASE}/motorista-app/entrega/${id}/aceitar`
         : `${API_BASE}/motorista-app/corrida/${id}/aceitar`;
       const res = await fetch(endpoint, {
@@ -219,7 +275,7 @@ export default function ProTabsLayout() {
       setCorridaPendente(null);
       currentCorridaId.current = null;
 
-      if (isEntregador) {
+      if (ehEntrega) {
         // Se a entrega aceita é um pedido de delivery do PDV (alimentação),
         // o pedido_pdv_id volta no resData. Manda direto pra lista de entregas
         // do PDV (que já mostra detalhes, mapa e fluxo "saiu"/"entregue").
@@ -274,8 +330,10 @@ export default function ProTabsLayout() {
   };
 
   const handleRecusar = async (id: number) => {
+    fecharAvisosDeChamada(corridaPendente);
+    const ehEntrega = isEntregador || !!corridaPendente?._entrega;
     try {
-      const endpoint = isEntregador
+      const endpoint = ehEntrega
         ? `${API_BASE}/motorista-app/entrega/${id}/recusar`
         : `${API_BASE}/motorista-app/corrida/${id}/recusar`;
       await fetch(endpoint, { method: "POST", headers: { Authorization: `Bearer ${proUser!.token}` } });

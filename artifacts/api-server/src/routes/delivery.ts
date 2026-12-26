@@ -17,7 +17,7 @@ router.get("/admin/list", requireAdmin, async (_req: Request, res: Response) => 
         veiculo_marca, veiculo_modelo, veiculo_placa, tipo_veiculo,
         doc_cnh_status, doc_veiculo_status, doc_selfie_status,
         avaliacao_media, total_corridas, total_ganhos, saldo,
-        percentual_repasse,
+        percentual_repasse, indicado_por,
         criado_em
       FROM motoristas_app
       WHERE tipo_profissional = 'delivery'

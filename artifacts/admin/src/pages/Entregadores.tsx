@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/lib/auth";
+import MigrarIndicacao from "@/components/MigrarIndicacao";
 
 const API = "/api";
 
@@ -20,6 +21,7 @@ interface Entregador {
   total_entregas: number;
   avaliacao_media: number;
   criado_em: string;
+  indicado_por?: string | null;
 }
 
 const STATUS_CONF: Record<string, { label: string; color: string; bg: string }> = {
@@ -462,6 +464,10 @@ export default function Entregadores() {
                         )}
                       </div>
                       <div className="text-xs text-muted-foreground">{e.telefone}</div>
+                      <div className="mt-1">
+                        <MigrarIndicacao tipo="profissional" id={e.id} nome={e.nome} indicadoPor={e.indicado_por}
+                          onMigrado={codigo => setEntregadores(prev => prev.map(x => (x.id === e.id ? { ...x, indicado_por: codigo } : x)))} />
+                      </div>
                       {e.email && <div className="text-xs text-muted-foreground">{e.email}</div>}
                       {e.criado_em && (
                         <div className="text-[10px] text-muted-foreground mt-0.5">

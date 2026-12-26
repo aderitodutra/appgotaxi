@@ -118,7 +118,7 @@ router.get("/empresas", requireAdmin, async (_req, res) => {
     const rows = await db.execute(`
       SELECT
         e.id, e.nome, e.plano, e.ativo, e.cor_primaria, e.criado_em,
-        e.modulos_ativos, e.taxa_app,
+        e.modulos_ativos, e.taxa_app, e.indicado_por,
         COUNT(DISTINCT u.id) as total_usuarios,
         COUNT(DISTINCT p.id) as total_pedidos,
         COALESCE(SUM(p.total) FILTER (WHERE p.status = 'entregue'), 0) as receita,

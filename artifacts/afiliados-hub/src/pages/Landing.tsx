@@ -30,6 +30,7 @@ export default function Landing() {
   const [email, setEmail] = useState("");
   const [categoria, setCategoria] = useState("");
   const [senha, setSenha] = useState("");
+  const [genero, setGenero] = useState("");
 
   useEffect(() => {
     if (!codigo) { setNotFound(true); setLoading(false); return; }
@@ -56,6 +57,7 @@ export default function Landing() {
     if (whatsapp.replace(/\D/g, "").length < 10) { toast.error("WhatsApp inválido"); return; }
     const isPin = categoria === "motorista" || categoria === "encomendas" || categoria === "food";
     if (isPin) {
+      if (!genero) { toast.error("Selecione o gênero"); return; }
       if (!/^\d{4}$/.test(senha)) { toast.error("PIN deve ter exatamente 4 dígitos numéricos"); return; }
     } else {
       if (senha.length < 4) { toast.error("Senha deve ter ao menos 4 caracteres"); return; }
@@ -69,6 +71,7 @@ export default function Landing() {
         whatsapp,
         email: email.trim() || null,
         senha,
+        genero: isPin ? genero : undefined,
       });
       toast.success("Cadastro concluído!");
       const login = resp.login || "";
@@ -173,6 +176,18 @@ export default function Landing() {
               <option key={c.value} value={c.value}>{c.label}</option>
             ))}
           </select>
+          {(categoria === "motorista" || categoria === "encomendas" || categoria === "food") && (
+            <select
+              value={genero}
+              onChange={e => setGenero(e.target.value)}
+              className="w-full px-4 py-3 bg-gray-100 rounded-lg text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-[#7C5CFC]"
+              required
+            >
+              <option value="">Gênero:</option>
+              <option value="feminino">Feminino</option>
+              <option value="masculino">Masculino</option>
+            </select>
+          )}
           {(categoria === "motorista" || categoria === "encomendas" || categoria === "food") ? (
             <input
               type="password"
