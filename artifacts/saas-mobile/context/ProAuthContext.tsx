@@ -17,6 +17,8 @@ export function marcarProTabsMontadas(montada: boolean) {
 }
 
 const STORAGE_KEY = "@gotaxi_pro_user";
+const ONLINE_KEY = "@gotaxi_pro_online";
+const ULTIMA_NOTIF_KEY = "@gotaxi_pro_ultima_notif";
 const API_BASE = process.env.EXPO_PUBLIC_DOMAIN
   ? `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`
   : "/api";
@@ -93,11 +95,24 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
   proUserRef.current = proUser;
 
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY).then(raw => {
-      if (raw) { try { setProUser(JSON.parse(raw)); } catch {} }
+    AsyncStorage.multiGet([STORAGE_KEY, ONLINE_KEY]).then(([[, raw], [, onlineRaw]]) => {
+      if (raw) {
+        try {
+          const u = JSON.parse(raw);
+          setProUser(u);
+          // Se o Android fechou o app com o motorista ONLINE, ele volta ONLINE.
+          if (onlineRaw === "1" && u?.status === "aprovado") setOnline(true);
+        } catch {}
+      }
       setIsLoaded(true);
     }).catch(() => setIsLoaded(true));
   }, []);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (online) AsyncStorage.setItem(ONLINE_KEY, "1").catch(() => {});
+    else AsyncStorage.removeItem(ONLINE_KEY).catch(() => {});
+  }, [online, isLoaded]);
 
   // ── GPS tracking loop ─────────────────────────────────────────────────────
   // Strategy: ALWAYS keep ultimo_ping fresh by hitting /status-online first
@@ -188,12 +203,27 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
   // Fora do Pro (tela inicial ou Clientes), tocar no aviso de chamada abre o Pro.
   useEffect(() => {
     if (!online || !Notifications) return;
-    const sub = Notifications.addNotificationResponseReceivedListener((resp: any) => {
+    const abrirPro = (resp: any) => {
       const d = resp?.notification?.request?.content?.data || {};
       const chamada = d.corrida_id || d.entrega_id || d.pedido_id
         || ["corrida", "nova_corrida", "entrega", "nova_entrega_pdv"].includes(String(d.type || ""));
       if (chamada && proTabsMontadas === 0) router.navigate("/pro/(tabs)" as any);
+    };
+    const sub = Notifications.addNotificationResponseReceivedListener((resp: any) => {
+      const id = resp?.notification?.request?.identifier;
+      if (id) AsyncStorage.setItem(ULTIMA_NOTIF_KEY, id).catch(() => {});
+      abrirPro(resp);
     });
+    // App aberto pelo toque no aviso depois de o Android ter fechado o app.
+    Notifications.getLastNotificationResponseAsync?.().then(async (resp: any) => {
+      const id = resp?.notification?.request?.identifier;
+      const data = Number(resp?.notification?.date) || 0;
+      const dataMs = data > 1e12 ? data : data * 1000;
+      if (!id || Date.now() - dataMs > 2 * 60_000) return;
+      if ((await AsyncStorage.getItem(ULTIMA_NOTIF_KEY).catch(() => null)) === id) return;
+      AsyncStorage.setItem(ULTIMA_NOTIF_KEY, id).catch(() => {});
+      setTimeout(() => abrirPro(resp), 500);
+    }).catch(() => {});
     return () => { try { sub?.remove?.(); } catch {} };
   }, [online]);
 
@@ -252,7 +282,7 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
     // estouram no ErrorBoundary ("Something went wrong").
     // 800ms cobre transição de Stack.replace + animação padrão do expo-router
     // em devices mais lentos.
-    try { await AsyncStorage.removeItem(STORAGE_KEY); } catch {}
+    try { await AsyncStorage.multiRemove([STORAGE_KEY, ONLINE_KEY]); } catch {}
     setOnline(false);
     setTimeout(() => setProUser(null), 800);
   }, []);
