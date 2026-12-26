@@ -46,6 +46,7 @@ const MOTORISTAS_SUBMENU = [
   { path: "/agendamentos", label: "Agendamentos", icon: <IconAgenda /> },
   { path: "/categorias-corrida", label: "Categorias", icon: <IconCategorias /> },
   { path: "/motivos-cancelamento", label: "Mot. Cancelamento", icon: <span className="text-xs">🚫</span> },
+  { path: "/motoristas-lideres", label: "Líderes", icon: <span className="text-xs">★</span> },
   { path: "/motoristas-docs", label: "Documentos", icon: <IconDocumentos /> },
 ];
 
@@ -89,6 +90,7 @@ function getPageLabel(location: string): string {
   if (location.startsWith("/repasses-pagar")) return "Repasses a pagar";
   if (location.startsWith("/repasses")) return "Repasses a receber";
   if (location.startsWith("/corridas")) return "Corridas";
+  if (location.startsWith("/motoristas-lideres")) return "Motoristas — Líderes";
   if (location.startsWith("/motoristas-docs")) return "Motoristas — Documentos";
   if (location.startsWith("/motoristas")) return "Motoristas";
   if (location.startsWith("/food-delivery")) return "Alimentação — Pedidos Delivery";

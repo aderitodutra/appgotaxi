@@ -256,7 +256,6 @@ export default function Motoristas() {
   const [loading, setLoading] = useState(true);
   const [filterStatus, setFilterStatus] = useState("todos");
   const [search, setSearch] = useState("");
-  const [soLideres, setSoLideres] = useState(false);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [simularMotorista, setSimularMotorista] = useState<Motorista | null>(null);
 
@@ -362,22 +361,12 @@ export default function Motoristas() {
 
   const filtered = motoristas
     .filter(m => filterStatus === "todos" || m.status === filterStatus)
-    .filter(m => !soLideres || m.lider_cidade)
     .filter(m => {
       if (!search) return true;
       const s = search.toLowerCase();
       return m.nome.toLowerCase().includes(s) || m.telefone.includes(s)
         || (m.veiculo_placa || "").toLowerCase().includes(s);
     });
-
-  const lideresPorCidade = Object.values(motoristas.reduce((acc, m) => {
-    if (!(m.cidade || "").trim()) return acc;
-    const k = chaveCidade(m);
-    acc[k] ??= { chave: k, nome: nomeCidade(m), lideres: [] as Motorista[] };
-    if (m.lider_cidade) acc[k].lideres.push(m);
-    return acc;
-  }, {} as Record<string, { chave: string; nome: string; lideres: Motorista[] }>))
-    .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 
   const handleLider = async (m: Motorista) => {
     const lider = !m.lider_cidade;
@@ -436,30 +425,6 @@ export default function Motoristas() {
           </button>
         ))}
       </div>
-
-      {/* Líderes por cidade */}
-      {lideresPorCidade.length > 0 && (
-        <div className="bg-card border border-amber-300 rounded-xl p-4">
-          <div className="flex items-center justify-between gap-3 mb-3">
-            <p className="font-bold text-foreground">★ Líderes por cidade</p>
-            <button onClick={() => setSoLideres(v => !v)}
-              className={`px-3 py-1 text-xs rounded-lg font-semibold border transition-colors ${soLideres ? "bg-amber-400 text-black border-amber-400" : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"}`}>
-              {soLideres ? "Mostrar todos" : "Só líderes"}
-            </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-            {lideresPorCidade.map(c => (
-              <div key={c.chave} className="flex items-center gap-2 text-sm rounded-lg px-3 py-2 bg-muted/50">
-                <span className="font-semibold text-foreground">📍 {c.nome}</span>
-                <span className="text-muted-foreground">—</span>
-                {c.lideres.length
-                  ? <span className="font-semibold text-amber-600 truncate">★ {c.lideres.map(l => l.nome).join(", ")}</span>
-                  : <span className="text-muted-foreground italic">sem líder</span>}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Filters */}
       <div className="flex flex-wrap gap-3 items-center">
