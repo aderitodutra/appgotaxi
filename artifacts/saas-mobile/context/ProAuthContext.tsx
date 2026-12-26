@@ -2,6 +2,19 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { Alert, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
+import Constants from "expo-constants";
+import { router } from "expo-router";
+
+let Notifications: any = null;
+if (Constants.appOwnership !== "expo" && Platform.OS !== "web") {
+  try { Notifications = require("expo-notifications"); } catch {}
+}
+
+// Quantas vezes as abas do Pro estão montadas (0 = motorista está fora do Pro).
+let proTabsMontadas = 0;
+export function marcarProTabsMontadas(montada: boolean) {
+  proTabsMontadas = Math.max(0, proTabsMontadas + (montada ? 1 : -1));
+}
 
 const STORAGE_KEY = "@gotaxi_pro_user";
 const API_BASE = process.env.EXPO_PUBLIC_DOMAIN
@@ -171,6 +184,18 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
     }
     return () => { if (pingRef.current) clearInterval(pingRef.current); };
   }, [online, pingOnline, pingOffline, sendGpsLocation]);
+
+  // Fora do Pro (tela inicial ou Clientes), tocar no aviso de chamada abre o Pro.
+  useEffect(() => {
+    if (!online || !Notifications) return;
+    const sub = Notifications.addNotificationResponseReceivedListener((resp: any) => {
+      const d = resp?.notification?.request?.content?.data || {};
+      const chamada = d.corrida_id || d.entrega_id || d.pedido_id
+        || ["corrida", "nova_corrida", "entrega", "nova_entrega_pdv"].includes(String(d.type || ""));
+      if (chamada && proTabsMontadas === 0) router.navigate("/pro/(tabs)" as any);
+    });
+    return () => { try { sub?.remove?.(); } catch {} };
+  }, [online]);
 
   const save = async (u: ProUser | null) => {
     if (u) await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(u));
