@@ -75,6 +75,7 @@ router.get("/motoristas", async (req, res) => {
       SELECT id, nome, telefone, status, ativo, foto, lat, lng,
              FLOOR(EXTRACT(EPOCH FROM (NOW() - ultimo_ping)) / 60) AS min_sem_sinal,
              veiculo_modelo, veiculo_placa, veiculo_cor, TRIM(cidade) AS cidade, estado,
+             COALESCE(lider_cidade, false) AS lider,
              ${ON} AS on
       FROM motoristas_app
       WHERE tipo_profissional IN (${tipos(req)}) AND ${naoExcluido}
