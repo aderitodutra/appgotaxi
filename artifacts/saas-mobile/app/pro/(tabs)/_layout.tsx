@@ -4,7 +4,7 @@ import { Text, View, StyleSheet, Alert, Platform } from "react-native";
 import Constants from "expo-constants";
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useProAuth, PRO_COLORS, PRO_JOB, PRO_ICONS } from "@/context/ProAuthContext";
+import { useProAuth, PRO_COLORS, PRO_JOB, PRO_ICONS, marcarProTabsMontadas } from "@/context/ProAuthContext";
 import RideRequestOverlay from "@/components/RideRequestOverlay";
 import GeneroProGate from "@/components/GeneroProGate";
 import { recuperarFotoPendente } from "@/components/FotoPerfilPro";
@@ -159,6 +159,11 @@ export default function ProTabsLayout() {
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const currentCorridaId = useRef<string | null>(null);
   const notifListener = useRef<any>(null);
+
+  useEffect(() => {
+    marcarProTabsMontadas(true);
+    return () => marcarProTabsMontadas(false);
+  }, []);
 
   // Register push tokens once on login
   useEffect(() => {
