@@ -2908,12 +2908,14 @@ router.post("/status-online", async (req: Request, res: Response) => {
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
 
+const RAIO_ENTREGA_MOTORISTA_KM = 20;
+
 // Dispatch a customer-created entrega to all active entregadores
 export async function dispatchEntregaToEntregadores(entrega: any): Promise<{ dispatched: number }> {
   try {
     await ensureEntregasTable();
     const moto = await db.execute(sql.raw(`
-      SELECT id, fcm_token, lat, lng FROM motoristas_app
+      SELECT id, tipo_profissional, fcm_token, lat, lng FROM motoristas_app
       WHERE ativo = true
         AND (tipo_profissional IN ('entregador','delivery')
           OR (tipo_profissional = 'motorista' AND aceita_entregas = true AND status = 'aprovado' AND online = true))
@@ -2948,7 +2950,13 @@ export async function dispatchEntregaToEntregadores(entrega: any): Promise<{ dis
         const x = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
         distMot = Math.round(2 * R * Math.asin(Math.sqrt(x)) * 10) / 10;
         tempoMot = Math.max(1, Math.round(distMot * 2));
+      } else if (m.tipo_profissional === "motorista") {
+        continue;
       }
+      // Motorista com a chave Entregas só recebe entregas perto dele.
+      if (m.tipo_profissional === "motorista" && distMot > RAIO_ENTREGA_MOTORISTA_KM) continue;
+      distMot = Math.min(distMot, 999);
+      tempoMot = Math.min(tempoMot, 99999);
 
       await db.execute(sql.raw(`
         UPDATE entregas_solicitadas SET status = 'cancelada'
