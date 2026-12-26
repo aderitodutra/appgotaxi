@@ -84,7 +84,6 @@ export default function ProServicos() {
   const jobLabel = PRO_JOB[tipo];
   const icon = PRO_ICONS[tipo];
   const isEntregadorPerfil = tipo === "entregador" || tipo === "delivery";
-  const motoristaFazEntregas = tipo === "motorista" && !!proUser?.aceita_entregas;
   const isEntregador = isEntregadorPerfil || !!ativa?._entrega;
 
   const loadAtiva = useCallback(async () => {
@@ -98,13 +97,13 @@ export default function ProServicos() {
     try {
       let data = await buscar(isEntregadorPerfil ? "entrega-ativa" : "corrida-ativa");
       if (data === undefined) return;
-      if (!data && motoristaFazEntregas) {
+      if (!data && tipo === "motorista") {
         const ent = await buscar("entrega-ativa");
         if (ent) data = { ...ent, _entrega: true };
       }
       setAtiva(data);
     } catch {}
-  }, [proUser?.token, isEntregadorPerfil, motoristaFazEntregas]);
+  }, [proUser?.token, isEntregadorPerfil, tipo]);
 
   const loadHistorico = useCallback(async () => {
     if (!proUser?.token) return;
