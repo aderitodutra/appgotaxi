@@ -1270,6 +1270,49 @@ router.delete("/despesas/:id", async (req: Request, res: Response) => {
   }
 });
 
+// ── GET /mapa-chamadas ─────────────────────────────────────────────────────────
+// Pedidos de corrida e entrega da última hora perto do profissional, agrupados
+// em quadrados de ~1 km (só o centro do quadrado, nunca o endereço do cliente).
+router.get("/mapa-chamadas", async (req: Request, res: Response) => {
+  const motoristaId = getMotoristaId(req);
+  if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
+  try {
+    let lat = Number(req.query.lat);
+    let lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      const r = await db.execute(sql`SELECT lat, lng FROM motoristas_app WHERE id = ${motoristaId}`);
+      const m = r.rows[0] as any;
+      lat = Number(m?.lat); lng = Number(m?.lng);
+      if (!m || m.lat == null || !Number.isFinite(lat) || !Number.isFinite(lng)) return res.json([]);
+    }
+    // Filtra pelos quadrados de ~1 km, não pelo ponto exato, para não revelar a posição do pedido.
+    const centroLat = Math.round(lat * 100) / 100;
+    const centroLng = Math.round(lng * 100) / 100;
+    const r = await db.execute(sql`
+      WITH pts AS (
+        SELECT lat_origem::float AS lat, lng_origem::float AS lng FROM corridas
+         WHERE criado_em > NOW() - INTERVAL '60 minutes' AND lat_origem IS NOT NULL AND lng_origem IS NOT NULL
+        UNION ALL
+        SELECT coleta_lat::float, coleta_lng::float FROM entregas
+         WHERE criado_em > NOW() - INTERVAL '60 minutes' AND coleta_lat IS NOT NULL AND coleta_lng IS NOT NULL
+      )
+      , grupos AS (
+        SELECT ROUND(lat::numeric, 2)::float AS lat, ROUND(lng::numeric, 2)::float AS lng FROM pts
+      )
+      SELECT lat, lng, COUNT(*)::int AS total
+        FROM grupos
+       WHERE ABS(lat - ${centroLat}) < 0.15 AND ABS(lng - ${centroLng}) < 0.15
+       GROUP BY 1, 2
+       ORDER BY total DESC
+       LIMIT 60
+    `);
+    return res.json(r.rows);
+  } catch (err) {
+    console.error("[mapa-chamadas]", err);
+    return res.status(500).json({ error: "Erro ao carregar o mapa de chamadas" });
+  }
+});
+
 // ── GET /stats ─────────────────────────────────────────────────────────────────
 router.get("/stats", async (req: Request, res: Response) => {
   await ensureTable();
