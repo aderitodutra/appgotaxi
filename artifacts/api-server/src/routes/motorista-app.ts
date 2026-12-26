@@ -20,7 +20,6 @@ import { ensureViagemSchema, fotoMotoristaObrigatoria, liberarTaxasReservadas, n
 import { requireAdmin } from "../lib/adminAuth";
 import { divisaoCarteira, divisaoServico, liquidoServico, pctApp } from "../lib/divisaoCarteira";
 import { enviarFcmV1, fcmV1Configurado } from "../lib/fcmV1";
-import { preencherCidadeSeVazia } from "../lib/cidadeGps";
 
 const UPLOADS_DIR = path.join(process.cwd(), "public", "uploads");
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -1395,7 +1394,7 @@ router.get("/admin/list", requireAdmin, async (req: Request, res: Response) => {
       SELECT m.id, m.nome, m.telefone, m.cpf, m.email, m.status, m.tipo_profissional, m.genero, m.foto,
              m.tipo_veiculo, m.veiculo_marca, m.veiculo_modelo, m.veiculo_ano, m.veiculo_placa,
              m.doc_cnh_status, m.doc_veiculo_status, m.doc_selfie_status,
-             m.total_corridas, m.avaliacao_media, m.criado_em, m.indicado_por,
+             m.total_corridas, m.avaliacao_media, m.criado_em,
              COALESCE(
                json_agg(json_build_object('categoria_id', mc.categoria_id, 'categoria_nome', mc.categoria_nome) ORDER BY mc.categoria_id)
                FILTER (WHERE mc.categoria_id IS NOT NULL), '[]'
@@ -1610,6 +1609,7 @@ router.get("/corrida-pendente", async (req: Request, res: Response) => {
   if (!motoristaId) return res.status(401).json({ error: "unauthorized" });
   try {
     await ensureCorridasTable();
+    await ensureEntregasTable();
     // Auto-expire old rides
     await db.execute(sql.raw(`
       UPDATE corridas_solicitadas SET status = 'expirada'
@@ -1620,6 +1620,8 @@ router.get("/corrida-pendente", async (req: Request, res: Response) => {
       FROM corridas_solicitadas cs
       JOIN motoristas_app ma ON ma.id = cs.motorista_id
       WHERE cs.motorista_id = ${motoristaId} AND cs.status = 'aguardando'
+        AND NOT EXISTS (SELECT 1 FROM entregas_solicitadas ea
+          WHERE ea.profissional_id = ${motoristaId} AND ea.status IN ('aceita', 'em_andamento', 'finalizando_pagamento') AND ea.criado_em > NOW() - INTERVAL '12 hours')
         AND (
           (COALESCE(cs.payment_source, 'direto') = 'direto' AND ma.aceita_pagamento_direto = true)
           OR (cs.payment_source = 'mercado_pago' AND ma.aceita_pagamento_app = true AND EXISTS (SELECT 1 FROM motorista_mercado_pago_connections mp WHERE mp.motorista_id = ma.id AND mp.status = 'active' AND (mp.expires_at > NOW() OR mp.encrypted_refresh_token IS NOT NULL)))
@@ -2599,7 +2601,6 @@ router.post("/localizacao", async (req: Request, res: Response) => {
           ultimo_ping = NOW()
       WHERE id = ${motoristaId}
     `);
-    preencherCidadeSeVazia(motoristaId, Number(lat), Number(lng));
 
     // Modo destino desliga sozinho quando o motorista chega perto do destino
     let destinoChegou: string | null = null;
