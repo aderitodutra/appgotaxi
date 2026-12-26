@@ -3,7 +3,7 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { roadRoute } from "../lib/roadDistance";
-import { sendFcmNotification } from "./motorista-app";
+import { ensureEntregasTable, sendFcmNotification } from "./motorista-app";
 import { ensureDestinoMotorista, destinoCompativelSql } from "../lib/motoristaDestino";
 import { carteiraServicosAtiva, configCancelamento, ensureViagemSchema, filtroGeneroSql, generoDoUsuario, reservarTaxas, taxasPendentesDoCliente } from "../lib/viagemMulher";
 
@@ -198,6 +198,7 @@ router.post("/solicitar", async (req, res) => {
     const filtroGenero = filtroGeneroSql(passageiraMulher, somenteMulher);
     if (validCoords && requestedCategory) {
       await ensureDestinoMotorista();
+      await ensureEntregasTable();
       const nearestRows = await db.execute(`
         SELECT ma.id, ma.nome, ma.veiculo_modelo, ma.veiculo_cor, ma.veiculo_placa,
           ma.avaliacao_media, ma.lat, ma.lng, ma.fcm_token, (
@@ -222,6 +223,17 @@ router.post("/solicitar", async (req, res) => {
               AND mc.categoria_nome = '${esc(requestedCategory)}'
           )
           AND ${destinoCompativelSql(coords[2], coords[3])}
+          AND NOT EXISTS (
+            SELECT 1 FROM entregas_solicitadas ea
+            WHERE ea.profissional_id = ma.id AND ea.pedido_pdv_id IS NULL
+              AND ea.status IN ('aceita', 'em_andamento', 'finalizando_pagamento')
+              AND ea.criado_em > NOW() - INTERVAL '12 hours'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM pedidos_pdv pp
+            WHERE pp.boy_id = ma.id AND pp.status NOT IN ('entregue', 'cancelado')
+              AND pp.criado_em > NOW() - INTERVAL '12 hours'
+          )
           ${filtroGenero}
         ORDER BY distancia_motorista_km ASC
         LIMIT 1

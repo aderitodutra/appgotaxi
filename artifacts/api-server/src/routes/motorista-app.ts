@@ -1609,7 +1609,6 @@ router.get("/corrida-pendente", async (req: Request, res: Response) => {
   if (!motoristaId) return res.status(401).json({ error: "unauthorized" });
   try {
     await ensureCorridasTable();
-    await ensureEntregasTable();
     // Auto-expire old rides
     await db.execute(sql.raw(`
       UPDATE corridas_solicitadas SET status = 'expirada'
@@ -1620,8 +1619,6 @@ router.get("/corrida-pendente", async (req: Request, res: Response) => {
       FROM corridas_solicitadas cs
       JOIN motoristas_app ma ON ma.id = cs.motorista_id
       WHERE cs.motorista_id = ${motoristaId} AND cs.status = 'aguardando'
-        AND NOT EXISTS (SELECT 1 FROM entregas_solicitadas ea
-          WHERE ea.profissional_id = ${motoristaId} AND ea.status IN ('aceita', 'em_andamento', 'finalizando_pagamento') AND ea.criado_em > NOW() - INTERVAL '12 hours')
         AND (
           (COALESCE(cs.payment_source, 'direto') = 'direto' AND ma.aceita_pagamento_direto = true)
           OR (cs.payment_source = 'mercado_pago' AND ma.aceita_pagamento_app = true AND EXISTS (SELECT 1 FROM motorista_mercado_pago_connections mp WHERE mp.motorista_id = ma.id AND mp.status = 'active' AND (mp.expires_at > NOW() OR mp.encrypted_refresh_token IS NOT NULL)))
@@ -2111,7 +2108,7 @@ router.post("/corrida/simular", requireAdmin, async (req: Request, res: Response
 });
 
 // ── ENTREGAS SOLICITADAS ────────────────────────────────────────────────────
-async function ensureEntregasTable() {
+export async function ensureEntregasTable() {
   await db.execute(sql.raw(`
     CREATE TABLE IF NOT EXISTS entregas_solicitadas (
       id SERIAL PRIMARY KEY,
