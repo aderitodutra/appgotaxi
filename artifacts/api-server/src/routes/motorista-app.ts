@@ -1285,6 +1285,9 @@ router.get("/mapa-chamadas", async (req: Request, res: Response) => {
       lat = Number(m?.lat); lng = Number(m?.lng);
       if (!m || m.lat == null || !Number.isFinite(lat) || !Number.isFinite(lng)) return res.json([]);
     }
+    // Filtra pelos quadrados de ~1 km, não pelo ponto exato, para não revelar a posição do pedido.
+    const centroLat = Math.round(lat * 100) / 100;
+    const centroLng = Math.round(lng * 100) / 100;
     const r = await db.execute(sql`
       WITH pts AS (
         SELECT lat_origem::float AS lat, lng_origem::float AS lng FROM corridas
@@ -1293,9 +1296,12 @@ router.get("/mapa-chamadas", async (req: Request, res: Response) => {
         SELECT coleta_lat::float, coleta_lng::float FROM entregas
          WHERE criado_em > NOW() - INTERVAL '60 minutes' AND coleta_lat IS NOT NULL AND coleta_lng IS NOT NULL
       )
-      SELECT ROUND(lat::numeric, 2)::float AS lat, ROUND(lng::numeric, 2)::float AS lng, COUNT(*)::int AS total
-        FROM pts
-       WHERE ABS(lat - ${lat}) < 0.15 AND ABS(lng - ${lng}) < 0.15
+      , grupos AS (
+        SELECT ROUND(lat::numeric, 2)::float AS lat, ROUND(lng::numeric, 2)::float AS lng FROM pts
+      )
+      SELECT lat, lng, COUNT(*)::int AS total
+        FROM grupos
+       WHERE ABS(lat - ${centroLat}) < 0.15 AND ABS(lng - ${centroLng}) < 0.15
        GROUP BY 1, 2
        ORDER BY total DESC
        LIMIT 60
