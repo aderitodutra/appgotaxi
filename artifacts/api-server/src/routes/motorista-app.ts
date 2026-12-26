@@ -897,7 +897,7 @@ router.post("/excluir-conta", async (req: Request, res: Response) => {
     await db.execute(sql`
       UPDATE motoristas_app SET
         nome = 'Conta excluída', telefone = ${`excluido-${motoristaId}`},
-        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false,
+        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false, lider_cidade = false,
         doc_cnh = NULL, doc_veiculo = NULL, doc_selfie = NULL, doc_antecedentes = NULL, doc_rg = NULL
       WHERE id = ${motoristaId}
     `);
