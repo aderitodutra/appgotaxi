@@ -187,7 +187,7 @@ router.post("/empresas", requireAdmin, async (req, res) => {
     const codigo = String(nome).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16) + "-" + Date.now().toString(36).toUpperCase();
     const rows = await db.execute(`
       INSERT INTO empresas (nome, codigo, plano, cor_primaria, ativo)
-      VALUES ('${String(nome).replace(/'/g, "''")}', '${codigo}', '${plano}', '${corPrimaria}', true)
+      VALUES ('${String(nome).replace(/'/g, "''")}', '${codigo}', '${String(plano).replace(/'/g, "''")}', '${String(corPrimaria).replace(/'/g, "''")}', true)
       RETURNING id, nome, plano, ativo, cor_primaria, criado_em
     `);
     return res.status(201).json(rows.rows[0]);
