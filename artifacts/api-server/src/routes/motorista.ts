@@ -200,7 +200,7 @@ router.post("/solicitar", async (req, res) => {
     if (validCoords && requestedCategory) {
       await ensureDestinoMotorista();
       await ensureEntregasTable();
-      const nearestRows = await db.execute(`
+      const nearestSql = (filtroForma: string) => `
         SELECT ma.id, ma.nome, ma.veiculo_modelo, ma.veiculo_cor, ma.veiculo_placa,
           ma.avaliacao_media, ma.lat, ma.lng, ma.fcm_token, (
           6371 * acos(LEAST(1.0,
@@ -215,7 +215,7 @@ router.post("/solicitar", async (req, res) => {
           AND ma.ultimo_ping > NOW() - INTERVAL '3 minutes'
           AND ma.status = 'aprovado'
           AND (
-            ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true AND ${aceitaFormaDiretaSql(formaLiteral(pagSafe), "ma")})
+            ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true AND ${filtroForma})
             OR ('${paymentSource}' IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true)
           )
           AND EXISTS (
@@ -238,9 +238,16 @@ router.post("/solicitar", async (req, res) => {
           ${filtroGenero}
         ORDER BY distancia_motorista_km ASC
         LIMIT 1
-      `);
+      `;
+      const nearestRows = await db.execute(nearestSql(aceitaFormaDiretaSql(formaLiteral(pagSafe), "ma")));
       selectedDriver = nearestRows.rows[0] as any;
       pickupKm = Math.max(0, Number(selectedDriver?.distancia_motorista_km ?? 0));
+      // O preço segue a estimativa (que não conhece a forma direta): a busca é sem o filtro da forma.
+      if (selectedDriver && paymentSource === "direto") {
+        const precoRows = await db.execute(nearestSql("true"));
+        const precoKm = Number((precoRows.rows[0] as any)?.distancia_motorista_km);
+        if (Number.isFinite(precoKm)) pickupKm = Math.min(pickupKm, Math.max(0, precoKm));
+      }
     }
     if (!selectedDriver && somenteMulher) {
       return res.status(409).json({ error: "no_female_driver_available", message: "Nenhuma motorista mulher disponível agora. Tente de novo em instantes ou desligue a opção para chamar qualquer motorista." });
