@@ -519,11 +519,11 @@ export default function Empresas() {
   const handleTaxaSave = async (id: number) => {
     const val = parseFloat(editingTaxaVal);
     if (isNaN(val) || val < 0 || val > 100) return;
-    await fetch(`${API}/empresas/${id}`, {
+    const r = await fetch(`${API}/empresas/${id}`, {
       method: "PATCH", headers: authHeaders(token),
       body: JSON.stringify({ taxaApp: val }),
     });
-    setEmpresas(prev => prev.map(e => e.id === id ? { ...e, taxaApp: val } : e));
+    if (r.ok) setEmpresas(prev => prev.map(e => e.id === id ? { ...e, taxaApp: val } : e));
     setEditingTaxaId(null);
   };
 

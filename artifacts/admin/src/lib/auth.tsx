@@ -2,7 +2,30 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 
 export const API = "/api/admin";
 
-export type AdminUser = { id: number; nome: string; email: string; papel: string };
+export type AdminUser = {
+  id: number;
+  nome: string;
+  email: string;
+  papel: string;
+  cargo?: string | null;
+  permissoes?: Record<string, "ver" | "alterar">;
+};
+
+// Funcionário com "só ver": avisa quando a API recusa uma alteração.
+if (typeof window !== "undefined" && !(window as any).__gtSemPermissao) {
+  (window as any).__gtSemPermissao = true;
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const r = await originalFetch(input, init);
+    const metodo = String(init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (r.status === 403 && metodo !== "GET") {
+      r.clone().json().then(d => {
+        if (d?.error === "sem_permissao") alert(d.message || "Seu usuário não tem permissão para esta área.");
+      }).catch(() => {});
+    }
+    return r;
+  };
+}
 
 type AuthCtx = {
   user: AdminUser | null;
@@ -34,7 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ email, senha }),
     });
     const data = await r.json();
-    if (!r.ok) return { ok: false, error: data.error === "not_admin" ? "Acesso restrito ao super admin" : data.error === "too_many_attempts" ? (data.message || "Muitas tentativas. Aguarde alguns minutos.") : "Email ou senha inválidos" };
+    if (!r.ok) return { ok: false, error: data.error === "not_admin" ? "Acesso restrito ao Admin" : data.error === "too_many_attempts" ? (data.message || "Muitas tentativas. Aguarde alguns minutos.") : "Email ou senha inválidos" };
     setToken(data.token);
     setUser(data.user);
     localStorage.setItem("admin_token", data.token);

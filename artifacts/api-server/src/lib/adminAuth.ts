@@ -3,8 +3,16 @@ import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { ensureFuncionarioSchema, funcionarioPodeAcessar, sanitizarPermissoes, type Permissoes } from "./adminPermissoes";
 
-export type AdminPayload = { id: number; nome: string; email: string; papel: string };
+export type AdminPayload = {
+  id: number;
+  nome: string;
+  email: string;
+  papel: string;
+  cargo?: string | null;
+  permissoes?: Permissoes;
+};
 
 function adminSecret(): string {
   const secret = process.env["JWT_SECRET"]?.trim();
@@ -51,15 +59,27 @@ export async function verifyAdminRequest(req: Request): Promise<AdminPayload | n
   } catch {
     return null;
   }
-  if (payload?.papel !== "admin" || !payload.id || !payload.fp) return null;
+  if ((payload?.papel !== "admin" && payload?.papel !== "funcionario") || !payload.id || !payload.fp) return null;
+  await ensureFuncionarioSchema();
   const rows = (await db.execute(sql`
-    SELECT id, nome, email, papel, ativo, senha_hash FROM usuarios WHERE id = ${Number(payload.id)} LIMIT 1
+    SELECT id, nome, email, papel, ativo, senha_hash, admin_cargo, admin_permissoes FROM usuarios WHERE id = ${Number(payload.id)} LIMIT 1
   `)).rows as any[];
   const u = rows[0];
-  if (!u || u.papel !== "admin" || u.ativo === false) return null;
-  if (!isAllowedAdminEmail(u.email)) return null;
+  if (!u || u.papel !== payload.papel || u.ativo === false) return null;
+  if (u.papel === "admin" && !isAllowedAdminEmail(u.email)) return null;
   if (fingerprint(u.email, u.senha_hash) !== payload.fp) return null;
-  return { id: u.id, nome: u.nome, email: u.email, papel: u.papel };
+  if (u.papel === "admin") return { id: u.id, nome: u.nome, email: u.email, papel: u.papel };
+  return {
+    id: u.id, nome: u.nome, email: u.email, papel: u.papel,
+    cargo: u.admin_cargo || null,
+    permissoes: sanitizarPermissoes(u.admin_permissoes),
+  };
+}
+
+const SEM_PERMISSAO = { error: "sem_permissao", message: "Seu usuário não tem permissão para esta área." };
+
+function autorizado(req: Request, admin: AdminPayload): boolean {
+  return admin.papel === "admin" || funcionarioPodeAcessar(req, admin.permissoes || {});
 }
 
 /** Express middleware. Sets req.adminUser (and req.admin). */
@@ -67,6 +87,7 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
   try {
     const admin = await verifyAdminRequest(req);
     if (!admin) { res.status(401).json({ error: "invalid_token" }); return; }
+    if (!autorizado(req, admin)) { res.status(403).json(SEM_PERMISSAO); return; }
     (req as any).adminUser = admin;
     (req as any).admin = admin;
     next();
@@ -76,11 +97,27 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
   }
 }
 
+/** Express middleware: só o Super Admin (funcionários recebem 403). */
+export async function requireSuperAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const admin = await verifyAdminRequest(req);
+    if (!admin) { res.status(401).json({ error: "invalid_token" }); return; }
+    if (admin.papel !== "admin") { res.status(403).json(SEM_PERMISSAO); return; }
+    (req as any).adminUser = admin;
+    (req as any).admin = admin;
+    next();
+  } catch (err) {
+    console.error("requireSuperAdmin:", err);
+    res.status(500).json({ error: "server_error" });
+  }
+}
+
 /** Inline check: returns the admin id, or null after sending 401. */
 export async function checkAdmin(req: Request, res: Response): Promise<number | null> {
   try {
     const admin = await verifyAdminRequest(req);
     if (!admin) { res.status(401).json({ error: "invalid_token" }); return null; }
+    if (!autorizado(req, admin)) { res.status(403).json(SEM_PERMISSAO); return null; }
     (req as any).adminUser = admin;
     return admin.id;
   } catch (err) {
