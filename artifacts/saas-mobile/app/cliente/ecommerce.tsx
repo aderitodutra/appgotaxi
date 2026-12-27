@@ -11,7 +11,8 @@ import { useCart } from "@/context/CartContext";
 import { useCustomerAuth } from "@/context/CustomerAuthContext";
 import { useAuthGate } from "@/components/AuthGate";
 import PaymentSelector from "@/components/PaymentSelector";
-import { getWallet, checkoutPayment } from "@/api/payments";
+import { getWallet } from "@/api/payments";
+import { useAppPayment } from "@/components/useAppPayment";
 import * as Linking from "expo-linking";
 
 const MOD_COLOR = Colors.modules.ecommerce;
@@ -89,6 +90,7 @@ export default function ClienteEcommerce() {
   const corEmpresa = params.corEmpresa ?? MOD_COLOR;
 
   const { customer } = useCustomerAuth();
+  const appPay = useAppPayment(customer?.token);
   const { requireAuth } = useAuthGate("/cliente/ecommerce");
   const { items, vendor, totalQtd, addItem, removeItem, updateQtd, clearCart } = useCart();
 
@@ -294,6 +296,13 @@ export default function ClienteEcommerce() {
     try {
       const taxa = tipoEntrega === "delivery" ? (taxaCalculada ?? 0) : tipoEntrega === "correios" ? (opcaoCorreios?.valor ?? 0) : 0;
       const totalFinal = myTotal + taxa;
+      const appMethod = paymentSource === "mercado_pago" ? formaSel : null;
+      let appPaymentToken: string | undefined;
+      if (appMethod) {
+        const preparo = await appPay.prepare(appMethod, totalFinal, walletBalance);
+        if (!preparo.ok) return;
+        appPaymentToken = preparo.paymentToken;
+      }
       const body = {
         empresa_id: empresaId,
         itens: myItems.map(c => ({ produto_id: c.produto.id, nome: c.produto.nome, quantidade: c.qtd, preco: c.produto.preco })),
@@ -305,6 +314,7 @@ export default function ClienteEcommerce() {
         cliente_telefone: customer?.whatsapp || "",
         cliente_endereco: tipoEntrega === "delivery" ? enderecoFinal : tipoEntrega === "correios" ? enderecoCorreios.trim() : "",
         forma_pagamento: formaSel,
+        payment_source: appMethod ? (appMethod === "carteira" ? "wallet" : "mercado_pago") : "direto",
         ...(tipoEntrega === "correios" ? { cep_destino: cepDestino.replace(/\D/g, ""), frete_servico: servicoSel } : {}),
       };
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -317,31 +327,20 @@ export default function ClienteEcommerce() {
       const data = await res.json();
       if (!res.ok) throw new Error(data?.message || "Erro ao finalizar");
       
-      if (paymentSource === "mercado_pago") {
-        try {
-          const checkout = await checkoutPayment(customer?.token || "", {
-            module: "ecommerce",
-            referenceId: data.id,
-            paymentSource: "mercado_pago",
-            mercadoPagoMethod: formaSel as any
-          });
-          if (checkout.sandboxInitPoint) {
-            Linking.openURL(checkout.sandboxInitPoint);
-          } else if (checkout.initPoint) {
-            Linking.openURL(checkout.initPoint);
-          }
-        } catch (e: any) {
-          Alert.alert("Aviso", "Pedido criado, mas houve falha ao iniciar o Mercado Pago.");
-        }
+      if (appMethod && !data.pdv_pedido_id) throw new Error("Pedido criado, mas o pagamento pelo app não pôde ser iniciado. Fale com a loja.");
+      if (appMethod) {
+        const resultado = await appPay.pay("ecommerce", data.pdv_pedido_id, appMethod, appPaymentToken);
+        if (resultado === "rejeitado") return;
+        if (appMethod === "carteira") setWalletBalance(prev => Math.max(0, prev - Math.round(totalFinal * 100)));
       }
 
       setPedidoId(data.id ?? null);
-      pedidoFormaPagamentoRef.current = formaSel;
+      pedidoFormaPagamentoRef.current = appMethod ? "mercado_pago" : formaSel;
       pedidoEmpresaIdRef.current = empresaId;
       clearCart();
       setShowCarrinho(false);
       setPedidoFeito(true);
-      if (formaSel !== "pix") {
+      if (formaSel !== "pix" || appMethod) {
         setTimeout(() => {
           setPedidoFeito(false);
           setFormaSel(null);
@@ -400,6 +399,7 @@ export default function ClienteEcommerce() {
 
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
+        {appPay.element}
         {enviandoPedido && (
           <View style={{ position: "absolute", inset: 0, zIndex: 99, backgroundColor: "#00000060", alignItems: "center", justifyContent: "center" }}>
             <View style={{ backgroundColor: colors.card, borderRadius: 16, padding: 28, alignItems: "center", gap: 14 }}>
@@ -768,6 +768,7 @@ export default function ClienteEcommerce() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {appPay.element}
       <View style={[styles.header, { paddingTop: topPadding + 16, backgroundColor: corEmpresa }]}>
         <Pressable onPress={() => router.back()} style={styles.backBtn}><Feather name="arrow-left" size={22} color="#fff" /></Pressable>
         <Text style={[styles.headerTitle, { fontFamily: "Inter_700Bold", color: "#fff" }]} numberOfLines={1}>{nomeEmpresa}</Text>

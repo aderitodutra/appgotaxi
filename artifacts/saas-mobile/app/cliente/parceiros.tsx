@@ -115,9 +115,7 @@ export default function ParceirosScreen() {
     setLoginLoading(true);
     // CRÍTICO: limpar sessão anterior antes de autenticar (evita vazamento entre tenants)
     await authLogout();
-    const pdvUrl = process.env.EXPO_PUBLIC_DOMAIN
-      ? `https://${process.env.EXPO_PUBLIC_DOMAIN}/pdv/`
-      : "http://localhost:5173/pdv/";
+    const pdvUrl = process.env.EXPO_PUBLIC_PDV_URL || "https://pdv.gotaxi.com.br/";
     console.log("[parceiro-login] POST", `${API_BASE}/pdv/login`, "email=", loginEmail.trim().toLowerCase());
     let res: Response;
     try {

@@ -1,17 +1,28 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
+import { verifyCustomerToken } from "../lib/customerToken";
+import { verifyPdvFinancialToken } from "../lib/pdvFinancialAuth";
 
 const router = Router();
 
 function getEmpresaId(req: any): number | null {
-  const raw = req.headers["x-empresa-id"] || req.headers["authorization"]?.replace("Bearer ", "");
-  if (!raw) return null;
-  try {
-    const decoded = Buffer.from(String(raw), "base64").toString();
-    const parts = decoded.split(":");
-    if (parts.length >= 2) return Number(parts[1]);
-  } catch {}
-  return Number(req.headers["x-empresa-id"]) || null;
+  return verifyPdvFinancialToken(req)?.empresaId ?? null;
+}
+
+function getClienteId(req: any): number | null {
+  return verifyCustomerToken(req.headers["authorization"]?.replace("Bearer ", ""));
+}
+
+/** Só o cliente dono da conversa ou a loja dela (sessão assinada) podem ler e escrever. */
+async function papelNaConversa(req: any, conversaId: number): Promise<"cliente" | "loja" | null> {
+  if (!Number.isSafeInteger(conversaId) || conversaId <= 0) return null;
+  const conv = (await db.execute(`SELECT empresa_id, cliente_token FROM chat_conversas WHERE id = ${conversaId}`)).rows[0] as any;
+  if (!conv) return null;
+  const clienteId = getClienteId(req);
+  if (clienteId && conv.cliente_token === `cl_${clienteId}`) return "cliente";
+  const empresaId = getEmpresaId(req);
+  if (empresaId && Number(conv.empresa_id) === empresaId) return "loja";
+  return null;
 }
 
 function esc(s: string) { return String(s ?? "").replace(/'/g, "''"); }
@@ -19,10 +30,14 @@ function esc(s: string) { return String(s ?? "").replace(/'/g, "''"); }
 // POST /api/chat/conversa — get or create conversation (public, from mobile)
 router.post("/conversa", async (req, res) => {
   try {
-    const { empresa_id, cliente_nome, cliente_token } = req.body;
-    if (!empresa_id || !cliente_token) return res.status(400).json({ error: "empresa_id e cliente_token obrigatórios" });
-    const nome = esc(cliente_nome || "Cliente");
-    const token = esc(cliente_token);
+    const clienteId = getClienteId(req);
+    if (!clienteId) return res.status(401).json({ error: "login_required", message: "Entre na sua conta para falar com a loja." });
+    const { empresa_id } = req.body;
+    if (!Number(empresa_id)) return res.status(400).json({ error: "empresa_id obrigatório" });
+    const cli = (await db.execute(`SELECT nome FROM usuarios WHERE id = ${clienteId} AND ativo IS NOT FALSE`)).rows[0] as any;
+    if (!cli) return res.status(401).json({ error: "login_required", message: "Entre na sua conta para falar com a loja." });
+    const nome = esc(cli.nome || "Cliente");
+    const token = `cl_${clienteId}`;
     const existing = await db.execute(`SELECT id FROM chat_conversas WHERE empresa_id = ${Number(empresa_id)} AND cliente_token = '${token}' LIMIT 1`);
     if (existing.rows[0]) return res.json({ id: (existing.rows[0] as any).id });
     const created = await db.execute(`INSERT INTO chat_conversas (empresa_id, cliente_nome, cliente_token) VALUES (${Number(empresa_id)}, '${nome}', '${token}') RETURNING id`);
@@ -37,7 +52,10 @@ router.post("/conversa", async (req, res) => {
 router.get("/conversa/:id/mensagens", async (req, res) => {
   try {
     const conversaId = Number(req.params.id);
-    const since = req.query.since ? `AND created_at > '${String(req.query.since)}'` : "";
+    if (!(await papelNaConversa(req, conversaId))) return res.status(401).json({ error: "unauthorized" });
+    const sinceDate = req.query.since ? new Date(String(req.query.since)) : null;
+    if (sinceDate && Number.isNaN(sinceDate.getTime())) return res.status(400).json({ error: "since inválido" });
+    const since = sinceDate ? `AND created_at > '${sinceDate.toISOString()}'` : "";
     const rows = await db.execute(`SELECT id, remetente, mensagem, lida, created_at FROM chat_mensagens WHERE conversa_id = ${conversaId} ${since} ORDER BY created_at ASC LIMIT 200`);
     return res.json(rows.rows);
   } catch (err) {
@@ -50,9 +68,11 @@ router.get("/conversa/:id/mensagens", async (req, res) => {
 router.post("/conversa/:id/mensagem", async (req, res) => {
   try {
     const conversaId = Number(req.params.id);
-    const { remetente, mensagem } = req.body;
-    if (!mensagem?.trim()) return res.status(400).json({ error: "mensagem vazia" });
-    if (!["cliente", "loja"].includes(remetente)) return res.status(400).json({ error: "remetente inválido" });
+    const remetente = await papelNaConversa(req, conversaId);
+    if (!remetente) return res.status(401).json({ error: "unauthorized" });
+    const { mensagem } = req.body;
+    if (typeof mensagem !== "string" || !mensagem.trim()) return res.status(400).json({ error: "mensagem vazia" });
+    if (mensagem.length > 2000) return res.status(400).json({ error: "mensagem muito longa" });
     const msg = esc(mensagem.trim());
     const row = await db.execute(`INSERT INTO chat_mensagens (conversa_id, remetente, mensagem) VALUES (${conversaId}, '${remetente}', '${msg}') RETURNING id, remetente, mensagem, lida, created_at`);
     // Update conversa metadata

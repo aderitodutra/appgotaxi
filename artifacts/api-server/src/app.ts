@@ -4,7 +4,7 @@ import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import router from "./routes";
-import { politicaPrivacidade, termosDeUso } from "./legal";
+import { excluirConta, politicaPrivacidade, termosDeUso } from "./legal";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { serveImageFromStorage } from "./lib/uploadImage";
@@ -49,8 +49,22 @@ const UPLOADS_PATH = process.env.UPLOADS_DIR
 const SOUNDS_PATH = resolvePublic("public/sounds");
 console.log("[static] uploads:", UPLOADS_PATH, "sounds:", SOUNDS_PATH);
 
-app.use("/uploads", express.static(UPLOADS_PATH));
-app.use("/api/uploads", express.static(UPLOADS_PATH));
+// Arquivos enviados por usuários nunca podem rodar como página no domínio da API/admin.
+const INLINE_UPLOAD_TYPES = /^(image\/(jpeg|png|webp|gif|heic|heif)|application\/pdf)$/;
+const UPLOAD_TYPES: Record<string, string> = {
+  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".heic": "image/heic", ".heif": "image/heif", ".pdf": "application/pdf",
+};
+function setUploadHeaders(res: Response, contentType: string) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (contentType !== "application/pdf") res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox");
+  if (!INLINE_UPLOAD_TYPES.test(contentType)) res.setHeader("Content-Disposition", "attachment");
+}
+const uploadsStatic = express.static(UPLOADS_PATH, {
+  setHeaders: (res, filePath) => setUploadHeaders(res as Response, UPLOAD_TYPES[path.extname(filePath).toLowerCase()] || "application/octet-stream"),
+});
+
+app.use("/uploads", uploadsStatic);
+app.use("/api/uploads", uploadsStatic);
 app.use("/api/sounds", express.static(SOUNDS_PATH));
 
 async function getConfigSistema(chave: string): Promise<string | null> {
@@ -75,11 +89,14 @@ app.get("/api/politica-de-privacidade", async (_req, res) => serveLegalPage("pol
 app.get("/termos-de-uso", async (_req, res) => serveLegalPage("termos_de_uso", termosDeUso, res as Response));
 app.get("/api/termos-de-uso", async (_req, res) => serveLegalPage("termos_de_uso", termosDeUso, res as Response));
 
+app.get(["/excluir-conta", "/api/excluir-conta"], (_req, res) => { res.type("html").send(excluirConta); });
+
 app.get(["/api/images/:folder/:file", "/images/:folder/:file"], async (req: Request, res: Response) => {
   const { folder, file } = req.params;
   const result = await serveImageFromStorage(`${folder}/${file}`);
   if (!result) return (res as any).status(404).send("Not found");
   res.setHeader("Content-Type", result.contentType);
+  setUploadHeaders(res, result.contentType);
   res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
   (result.stream as any).pipe(res);
 });

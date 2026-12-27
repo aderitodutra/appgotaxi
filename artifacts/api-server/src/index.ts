@@ -204,6 +204,7 @@ async function runStartupMigrations() {
     `UPDATE usuarios SET codigo_referral = UPPER(LEFT(REGEXP_REPLACE(nome, '[^A-Za-z0-9]', '', 'g'), 4)) || LPAD(id::text, 4, '0') WHERE codigo_referral IS NULL`,
 
     `ALTER TABLE empresas ADD COLUMN IF NOT EXISTS indicado_por VARCHAR(20)`,
+    `ALTER TABLE empresas ADD COLUMN IF NOT EXISTS foto_destaque TEXT`,
     `ALTER TABLE empresas ADD COLUMN IF NOT EXISTS numero_conta_mercado_pago VARCHAR(100)`,
     `ALTER TABLE empresas ADD COLUMN IF NOT EXISTS banco_nome VARCHAR(120)`,
     `ALTER TABLE empresas ADD COLUMN IF NOT EXISTS banco_agencia VARCHAR(30)`,
@@ -274,6 +275,11 @@ async function runStartupMigrations() {
     // ── Preferências de pagamento em corridas e entregas ────────────────────
     `ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_direto BOOLEAN NOT NULL DEFAULT true`,
     `ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_app BOOLEAN NOT NULL DEFAULT true`,
+    `ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_dinheiro BOOLEAN NOT NULL DEFAULT true`,
+    `ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pix_direto BOOLEAN NOT NULL DEFAULT true`,
+    `ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_cartao_direto BOOLEAN NOT NULL DEFAULT true`,
+    `ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_entregas BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS lider_cidade BOOLEAN NOT NULL DEFAULT false`,
     `ALTER TABLE corridas ADD COLUMN IF NOT EXISTS payment_source TEXT NOT NULL DEFAULT 'direto'`,
     `ALTER TABLE entregas ADD COLUMN IF NOT EXISTS payment_source TEXT NOT NULL DEFAULT 'direto'`,
 

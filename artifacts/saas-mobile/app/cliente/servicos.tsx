@@ -9,7 +9,8 @@ import Colors from "@/constants/colors";
 import { useCustomerAuth } from "@/context/CustomerAuthContext";
 import { useAuthGate } from "@/components/AuthGate";
 import PaymentSelector from "@/components/PaymentSelector";
-import { getWallet, checkoutPayment } from "@/api/payments";
+import { getWallet } from "@/api/payments";
+import { useAppPayment } from "@/components/useAppPayment";
 import * as Linking from "expo-linking";
 
 const MOD_COLOR = Colors.modules.servicos;
@@ -50,6 +51,7 @@ export default function ClienteServicos() {
   const corEmpresa = params.corEmpresa ?? MOD_COLOR;
 
   const { customer } = useCustomerAuth();
+  const appPay = useAppPayment(customer?.token);
   const { requireAuth } = useAuthGate("/cliente/servicos");
 
   const [prestadores, setPrestadores] = useState<Prestador[]>([]);
@@ -104,6 +106,13 @@ export default function ClienteServicos() {
     if (!servicoSel || !horarioSel || !formaSel || loading) return;
     setLoading(true);
     try {
+      const appMethod = paymentSource === "mercado_pago" ? formaSel : null;
+      let appPaymentToken: string | undefined;
+      if (appMethod) {
+        const preparo = await appPay.prepare(appMethod, Number(servicoSel.preco ?? 0), walletBalance);
+        if (!preparo.ok) return;
+        appPaymentToken = preparo.paymentToken;
+      }
       const amanha = new Date();
       amanha.setDate(amanha.getDate() + 1);
       const [hora, minuto] = horarioSel.split(":").map(Number);
@@ -118,6 +127,7 @@ export default function ClienteServicos() {
         valor: servicoSel.preco ?? null,
         observacoes: "",
         metodo_pagamento: formaSel,
+        payment_source: appMethod ? (appMethod === "carteira" ? "wallet" : "mercado_pago") : "direto",
       };
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (customer?.token) headers["Authorization"] = `Bearer ${customer.token}`;
@@ -129,22 +139,10 @@ export default function ClienteServicos() {
       const data = await res.json();
       if (!res.ok) throw new Error(data?.message || "Erro ao agendar");
       
-      if (paymentSource === "mercado_pago") {
-        try {
-          const checkout = await checkoutPayment(customer?.token || "", {
-            module: "servicos",
-            referenceId: data.id,
-            paymentSource: "mercado_pago",
-            mercadoPagoMethod: formaSel as any
-          });
-          if (checkout.sandboxInitPoint) {
-            Linking.openURL(checkout.sandboxInitPoint);
-          } else if (checkout.initPoint) {
-            Linking.openURL(checkout.initPoint);
-          }
-        } catch (e: any) {
-          Alert.alert("Aviso", "Agendamento concluído, mas houve falha ao iniciar o Mercado Pago.");
-        }
+      if (appMethod) {
+        const resultado = await appPay.pay("servicos", data.id, appMethod, appPaymentToken);
+        if (resultado === "rejeitado") return;
+        if (appMethod === "carteira") setWalletBalance(prev => Math.max(0, prev - Math.round(Number(servicoSel.preco ?? 0) * 100)));
       }
 
       setAgendamentoId(data.id);
@@ -191,6 +189,7 @@ export default function ClienteServicos() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {appPay.element}
       <View style={[styles.header, { paddingTop: topPadding + 16, backgroundColor: corEmpresa }]}>
         <Pressable onPress={() => router.back()} style={styles.backBtn}><Feather name="arrow-left" size={22} color="#fff" /></Pressable>
         <Text style={[styles.headerTitle, { fontFamily: "Inter_700Bold", color: "#fff" }]} numberOfLines={1}>{nomeEmpresa}</Text>

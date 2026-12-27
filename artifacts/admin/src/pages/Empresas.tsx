@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { useAuth, API, authHeaders } from "@/lib/auth";
+import MigrarIndicacao from "@/components/MigrarIndicacao";
 
 type Empresa = {
   id: number; nome: string; plano: string; taxaApp: number | null; ativo: boolean;
   cor_primaria: string; criado_em: string; modulos_ativos: string[] | null;
   total_usuarios: string; total_pedidos: string; receita: string;
   usuarioPrincipal?: { id: number; nome: string; email: string } | null;
+  indicado_por?: string | null;
 };
 
 const MODULO_MAP: Record<string, { label: string; cor: string; emoji: string }> = {
@@ -517,11 +519,11 @@ export default function Empresas() {
   const handleTaxaSave = async (id: number) => {
     const val = parseFloat(editingTaxaVal);
     if (isNaN(val) || val < 0 || val > 100) return;
-    await fetch(`${API}/empresas/${id}`, {
+    const r = await fetch(`${API}/empresas/${id}`, {
       method: "PATCH", headers: authHeaders(token),
       body: JSON.stringify({ taxaApp: val }),
     });
-    setEmpresas(prev => prev.map(e => e.id === id ? { ...e, taxaApp: val } : e));
+    if (r.ok) setEmpresas(prev => prev.map(e => e.id === id ? { ...e, taxaApp: val } : e));
     setEditingTaxaId(null);
   };
 
@@ -640,6 +642,10 @@ export default function Empresas() {
                       <div>
                         <p className="font-semibold text-sm text-foreground">{empresa.nome}</p>
                         <p className="text-xs text-muted-foreground">{Number(empresa.total_usuarios)} usuários</p>
+                        <div className="mt-1">
+                          <MigrarIndicacao tipo="empresa" id={empresa.id} nome={empresa.nome} indicadoPor={empresa.indicado_por}
+                            onMigrado={codigo => setEmpresas(prev => prev.map(x => (x.id === empresa.id ? { ...x, indicado_por: codigo } : x)))} />
+                        </div>
                       </div>
                     </div>
                   </td>

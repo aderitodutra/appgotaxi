@@ -5,7 +5,7 @@ import { eq, desc, and, sql } from "drizzle-orm";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
-import { uploadImageToGCS, productImagePublicUrl } from "../lib/uploadImage";
+import { safeUploadExt, uploadImageToGCS, productImagePublicUrl, apiImagePublicUrl } from "../lib/uploadImage";
 import { sendFcmNotification } from "./motorista-app";
 import { decodeClienteTokenFromReq, gerarComissaoCliente } from "../lib/comissaoAfiliado";
 import { createPdvToken, verifyPdvFinancialToken } from "../lib/pdvFinancialAuth";
@@ -17,7 +17,7 @@ fs.mkdirSync(uploadsDir, { recursive: true });
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, uploadsDir),
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname) || ".jpg";
+    const ext = safeUploadExt(file.originalname);
     cb(null, `comp_${Date.now()}${ext}`);
   },
 });
@@ -788,6 +788,46 @@ router.post("/produtos/:id/imagem", productImageUpload.single("imagem"), async (
   } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
 });
 
+// ── Foto do card em "Empresas em Destaque" no app do cliente (o PDV envia 250×250) ──
+const FOTO_DESTAQUE_MAX_BYTES = 300 * 1024;
+
+router.get("/foto-destaque", async (req, res) => {
+  try {
+    const empresaId = getEmpresaId(req);
+    if (!empresaId) return res.status(401).json({ error: "unauthorized" });
+    const rows = await db.execute(sql`SELECT foto_destaque FROM empresas WHERE id = ${empresaId} LIMIT 1`);
+    return res.json({ foto: apiImagePublicUrl((rows.rows[0] as any)?.foto_destaque ?? null) });
+  } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
+});
+
+router.post("/foto-destaque", productImageUpload.single("foto"), async (req, res) => {
+  try {
+    const empresaId = verifyPdvFinancialToken(req)?.empresaId;
+    if (!empresaId) return res.status(401).json({ error: "unauthorized" });
+    const file = (req as any).file;
+    if (!file) return res.status(400).json({ error: "no_file", message: "Envie uma imagem JPG, PNG ou WEBP." });
+    if (file.size > FOTO_DESTAQUE_MAX_BYTES) return res.status(413).json({ error: "too_large", message: "Imagem muito grande. Use 250 × 250." });
+    const b: Buffer = file.buffer;
+    const ext = b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? ".jpg"
+      : b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? ".png"
+      : b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP" ? ".webp"
+      : null;
+    if (!ext) return res.status(400).json({ error: "invalid_image", message: "Envie uma imagem JPG, PNG ou WEBP." });
+    const foto = await uploadImageToGCS(b, `destaque${ext}`, "destaque");
+    await db.execute(sql`UPDATE empresas SET foto_destaque = ${foto} WHERE id = ${empresaId}`);
+    return res.json({ foto: apiImagePublicUrl(foto) });
+  } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
+});
+
+router.delete("/foto-destaque", async (req, res) => {
+  try {
+    const empresaId = verifyPdvFinancialToken(req)?.empresaId;
+    if (!empresaId) return res.status(401).json({ error: "unauthorized" });
+    await db.execute(sql`UPDATE empresas SET foto_destaque = NULL WHERE id = ${empresaId}`);
+    return res.json({ ok: true });
+  } catch (err) { console.error(err); return res.status(500).json({ error: "server_error" }); }
+});
+
 router.patch("/produtos/:id", async (req, res) => {
   try {
     const empresaId = getEmpresaId(req);
@@ -1151,7 +1191,7 @@ router.post("/config-area/geocode", async (req, res) => {
     if (!response.ok) return res.status(502).json({ error: "Google Maps não respondeu. Tente novamente." });
     const result = await response.json() as {
       status: string;
-      results?: { formatted_address: string; partial_match?: boolean; geometry?: { location?: { lat: number; lng: number }; location_type?: string } }[];
+      results?: { formatted_address: string; types?: string[]; partial_match?: boolean; geometry?: { location?: { lat: number; lng: number }; location_type?: string } }[];
     };
     if (result.status === "ZERO_RESULTS") {
       return res.status(404).json({ error: "Endereço não encontrado. Informe rua, número, cidade e estado." });
@@ -1162,8 +1202,11 @@ router.post("/config-area/geocode", async (req, res) => {
     if (!result.results?.length) return res.status(404).json({ error: "Endereço não encontrado." });
     const match = result.results[0];
     const location = match.geometry?.location;
-    if (match.partial_match || !location || !Number.isFinite(location.lat) || !Number.isFinite(location.lng) ||
-        !["ROOFTOP", "RANGE_INTERPOLATED"].includes(match.geometry?.location_type ?? "")) {
+    // Ruas novas costumam vir sem o número exato (GEOMETRIC_CENTER da rua); isso basta
+    // para o raio em km. Só recusa resultados no nível de bairro/cidade (APPROXIMATE).
+    const streetLevel = (match.types ?? []).some((t) => ["street_address", "premise", "subpremise", "route"].includes(t));
+    if (!location || !Number.isFinite(location.lat) || !Number.isFinite(location.lng) ||
+        !streetLevel || match.geometry?.location_type === "APPROXIMATE") {
       return res.status(422).json({ error: "Endereço incompleto ou ambíguo. Informe rua, número, cidade e estado." });
     }
     return res.json({ lat: location.lat, lng: location.lng, address: match.formatted_address });
@@ -1462,7 +1505,7 @@ async function autoDispatchBoy(empresaId: number, pedidoId: number) {
       SELECT m.id, m.nome, m.fcm_token, ${distSelect}
       FROM motoristas_app m
       WHERE m.status = 'aprovado'
-        AND m.tipo_profissional IN ('entregador','delivery','motorista')
+        AND (m.tipo_profissional IN ('entregador','delivery') OR (m.tipo_profissional = 'motorista' AND m.aceita_entregas = true))
         AND m.online = true
         AND m.ultimo_ping > NOW() - INTERVAL '5 minutes'
         ${distFilter}
@@ -1920,7 +1963,15 @@ router.post("/viagens/passagens", async (req, res) => {
     const FP_OK = new Set(["pix","dinheiro","credito","debito","cartao"]);
     const statusSafe = STATUS_OK.has(String(status)) ? String(status) : "confirmado";
     const fpSafe = FP_OK.has(String(forma_pagamento)) ? String(forma_pagamento) : "pix";
-    const assentoVal = assento ? `'${String(assento).replace(/'/g,"''")}'` : "NULL";
+    const assentoVal = assento ? `'${String(assento).trim().replace(/'/g,"''")}'` : "NULL";
+    if (assento) {
+      const ocupado = await db.execute(`
+        SELECT 1 FROM viagens_passagens
+        WHERE horario_id = ${Number(horario_id)} AND empresa_id = ${empresaId} AND status <> 'cancelado' AND TRIM(assento) = ${assentoVal}
+        LIMIT 1
+      `);
+      if (ocupado.rows[0]) return res.status(409).json({ error: `O assento ${String(assento).trim()} já foi vendido. Escolha outro.` });
+    }
     const clienteVal = cliente_id ? Number(cliente_id) : "NULL";
     const obsVal = observacoes ? `'${String(observacoes).replace(/'/g,"''")}'` : "NULL";
     const opVal = operador_nome ? `'${String(operador_nome).replace(/'/g,"''")}'` : "NULL";

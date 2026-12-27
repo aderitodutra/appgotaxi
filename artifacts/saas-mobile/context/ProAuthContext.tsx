@@ -2,8 +2,23 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { Alert, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
+import Constants from "expo-constants";
+import { router } from "expo-router";
+
+let Notifications: any = null;
+if (Constants.appOwnership !== "expo" && Platform.OS !== "web") {
+  try { Notifications = require("expo-notifications"); } catch {}
+}
+
+// Quantas vezes as abas do Pro estão montadas (0 = motorista está fora do Pro).
+let proTabsMontadas = 0;
+export function marcarProTabsMontadas(montada: boolean) {
+  proTabsMontadas = Math.max(0, proTabsMontadas + (montada ? 1 : -1));
+}
 
 const STORAGE_KEY = "@gotaxi_pro_user";
+const ONLINE_KEY = "@gotaxi_pro_online";
+const ULTIMA_NOTIF_KEY = "@gotaxi_pro_ultima_notif";
 const API_BASE = process.env.EXPO_PUBLIC_DOMAIN
   ? `https://${process.env.EXPO_PUBLIC_DOMAIN}/api`
   : "/api";
@@ -45,8 +60,12 @@ export interface ProUser {
   codigo_referral?: string | null;
   aceita_pagamento_direto?: boolean;
   aceita_pagamento_app?: boolean;
+  aceita_dinheiro?: boolean;
+  aceita_pix_direto?: boolean;
+  aceita_cartao_direto?: boolean;
   genero?: "feminino" | "masculino" | null;
   aceita_passageiros?: "todos" | "somente_mulheres";
+  aceita_entregas?: boolean;
 }
 
 interface ProAuthContextType {
@@ -61,6 +80,7 @@ interface ProAuthContextType {
     cpf?: string; tipo_profissional: TipoPro; genero?: "feminino" | "masculino";
   }) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
+  excluirConta: (pin: string) => Promise<{ ok: boolean; error?: string }>;
   refreshPerfil: () => Promise<void>;
   updateLocal: (data: Partial<ProUser>) => void;
 }
@@ -78,11 +98,24 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
   proUserRef.current = proUser;
 
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY).then(raw => {
-      if (raw) { try { setProUser(JSON.parse(raw)); } catch {} }
+    AsyncStorage.multiGet([STORAGE_KEY, ONLINE_KEY]).then(([[, raw], [, onlineRaw]]) => {
+      if (raw) {
+        try {
+          const u = JSON.parse(raw);
+          setProUser(u);
+          // Se o Android fechou o app com o motorista ONLINE, ele volta ONLINE.
+          if (onlineRaw === "1" && u?.status === "aprovado") setOnline(true);
+        } catch {}
+      }
       setIsLoaded(true);
     }).catch(() => setIsLoaded(true));
   }, []);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (online) AsyncStorage.setItem(ONLINE_KEY, "1").catch(() => {});
+    else AsyncStorage.removeItem(ONLINE_KEY).catch(() => {});
+  }, [online, isLoaded]);
 
   // ── GPS tracking loop ─────────────────────────────────────────────────────
   // Strategy: ALWAYS keep ultimo_ping fresh by hitting /status-online first
@@ -170,6 +203,33 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
     return () => { if (pingRef.current) clearInterval(pingRef.current); };
   }, [online, pingOnline, pingOffline, sendGpsLocation]);
 
+  // Fora do Pro (tela inicial ou Clientes), tocar no aviso de chamada abre o Pro.
+  useEffect(() => {
+    if (!online || !Notifications) return;
+    const abrirPro = (resp: any) => {
+      const d = resp?.notification?.request?.content?.data || {};
+      const chamada = d.corrida_id || d.entrega_id || d.pedido_id
+        || ["corrida", "nova_corrida", "entrega", "nova_entrega_pdv"].includes(String(d.type || ""));
+      if (chamada && proTabsMontadas === 0) router.navigate("/pro/(tabs)" as any);
+    };
+    const sub = Notifications.addNotificationResponseReceivedListener((resp: any) => {
+      const id = resp?.notification?.request?.identifier;
+      if (id) AsyncStorage.setItem(ULTIMA_NOTIF_KEY, id).catch(() => {});
+      abrirPro(resp);
+    });
+    // App aberto pelo toque no aviso depois de o Android ter fechado o app.
+    Notifications.getLastNotificationResponseAsync?.().then(async (resp: any) => {
+      const id = resp?.notification?.request?.identifier;
+      const data = Number(resp?.notification?.date) || 0;
+      const dataMs = data > 1e12 ? data : data * 1000;
+      if (!id || Date.now() - dataMs > 2 * 60_000) return;
+      if ((await AsyncStorage.getItem(ULTIMA_NOTIF_KEY).catch(() => null)) === id) return;
+      AsyncStorage.setItem(ULTIMA_NOTIF_KEY, id).catch(() => {});
+      setTimeout(() => abrirPro(resp), 500);
+    }).catch(() => {});
+    return () => { try { sub?.remove?.(); } catch {} };
+  }, [online]);
+
   const save = async (u: ProUser | null) => {
     if (u) await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(u));
     else await AsyncStorage.removeItem(STORAGE_KEY);
@@ -225,10 +285,26 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
     // estouram no ErrorBoundary ("Something went wrong").
     // 800ms cobre transição de Stack.replace + animação padrão do expo-router
     // em devices mais lentos.
-    try { await AsyncStorage.removeItem(STORAGE_KEY); } catch {}
+    try { await AsyncStorage.multiRemove([STORAGE_KEY, ONLINE_KEY]); } catch {}
     setOnline(false);
     setTimeout(() => setProUser(null), 800);
   }, []);
+
+  const excluirConta = useCallback(async (pin: string) => {
+    if (!proUser?.token) return { ok: false, error: "Não autenticado" };
+    try {
+      const res = await fetch(`${API_BASE}/motorista-app/excluir-conta`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${proUser.token}` },
+        body: JSON.stringify({ pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.message || data.error || "Não foi possível excluir a conta" };
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Sem conexão com o servidor" };
+    }
+  }, [proUser]);
 
   const refreshPerfil = useCallback(async () => {
     if (!proUser?.token) return;
@@ -254,7 +330,7 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
     <ProAuthContext.Provider value={{
       proUser, isLoaded, isLoggedIn: !!proUser,
       online, setOnline,
-      login, cadastro, logout, refreshPerfil, updateLocal,
+      login, cadastro, logout, excluirConta, refreshPerfil, updateLocal,
     }}>
       {children}
     </ProAuthContext.Provider>
