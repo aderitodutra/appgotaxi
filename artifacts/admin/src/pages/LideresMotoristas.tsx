@@ -124,7 +124,7 @@ export default function LideresMotoristas() {
       ) : visiveis.length === 0 ? (
         <p className="text-sm text-muted-foreground py-12 text-center">Nenhuma cidade encontrada</p>
       ) : (
-        <div className="bg-card border border-border rounded-xl overflow-hidden">
+        <div className="bg-card border border-border rounded-xl overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-muted-foreground text-xs uppercase">
               <tr>
