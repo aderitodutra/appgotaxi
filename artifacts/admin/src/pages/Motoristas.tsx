@@ -594,7 +594,7 @@ export default function Motoristas() {
                       </button>
                       <button onClick={() => handleDelete(m)} disabled={isUpdating}
                         title="Excluir motorista permanentemente"
-                        className="px-3 py-1.5 text-xs rounded-lg font-semibold bg-red-600/10 text-red-600 hover:bg-red-600/20 transition-colors border border-red-200 disabled:opacity-50">
+                        className="hidden px-3 py-1.5 text-xs rounded-lg font-semibold bg-red-600/10 text-red-600 hover:bg-red-600/20 transition-colors border border-red-200 disabled:opacity-50">
                         🗑️ Excluir
                       </button>
                     </div>

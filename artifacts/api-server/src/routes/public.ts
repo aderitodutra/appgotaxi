@@ -921,7 +921,7 @@ router.post("/entrega/solicitar", async (req, res) => {
     }
     const customerId = customerIdFromRequest(req);
     if (paymentSource !== "direto" && !customerId) return res.status(401).json({ error: "signed_customer_token_required" });
-    const allowedMethods = new Set(["pix", "dinheiro", "credito", "debito", "wallet"]);
+    const allowedMethods = new Set(["pix", "dinheiro", "maquininha", "credito", "debito", "wallet"]);
     const paymentMethod = paymentSource === "wallet" ? "wallet" : (allowedMethods.has(String(forma_pagamento)) ? String(forma_pagamento) : (paymentSource === "direto" ? "dinheiro" : "pix"));
     const coords = [coleta_lat, coleta_lng, entrega_lat, entrega_lng].map(Number);
     const validCoords = [coleta_lat, coleta_lng, entrega_lat, entrega_lng].every(v => v !== null && v !== undefined && v !== "")
