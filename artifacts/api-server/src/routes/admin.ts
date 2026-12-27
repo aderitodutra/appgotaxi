@@ -51,7 +51,7 @@ router.post("/login", async (req, res) => {
       console.warn(`[admin-login] bloqueado (nao e super admin) email=${JSON.stringify(email)} ip=${clientIp(req)}`);
       return res.status(403).json({ error: "not_admin" });
     }
-    clearLoginAttempts(req);
+    if (ehSuperAdmin) clearLoginAttempts(req);
     console.log(`[admin-login] ok id=${user.id} ip=${clientIp(req)}`);
     const token = signAdminToken(user);
     if (user.papel !== "funcionario") {
