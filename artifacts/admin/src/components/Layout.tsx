@@ -48,6 +48,7 @@ const MOTORISTAS_SUBMENU = [
   { path: "/motivos-cancelamento", label: "Mot. Cancelamento", icon: <span className="text-xs">🚫</span> },
   { path: "/motoristas-lideres", label: "Líderes", icon: <span className="text-xs">★</span> },
   { path: "/motoristas-docs", label: "Documentos", icon: <IconDocumentos /> },
+  { path: "/motoristas-excluir", label: "Excluir", icon: <span className="text-xs">🗑️</span> },
 ];
 
 
@@ -92,6 +93,7 @@ function getPageLabel(location: string): string {
   if (location.startsWith("/corridas")) return "Corridas";
   if (location.startsWith("/motoristas-lideres")) return "Motoristas — Líderes";
   if (location.startsWith("/motoristas-docs")) return "Motoristas — Documentos";
+  if (location.startsWith("/motoristas-excluir")) return "Motoristas — Excluir";
   if (location.startsWith("/motoristas")) return "Motoristas";
   if (location.startsWith("/food-delivery")) return "Alimentação — Pedidos Delivery";
   if (location.startsWith("/delivery-docs")) return "Boy Delivery — Documentos";
