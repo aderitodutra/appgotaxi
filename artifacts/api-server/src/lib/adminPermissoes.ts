@@ -34,7 +34,7 @@ const REGRAS: Regra[] = [
   { re: /^\/admin\/pedidos(\/|$)/, areas: ["alimentacao"] },
   { re: /^\/(empresas-alimentos|food-delivery|subcategorias-alimentacao)\/admin(\/|$)/, areas: ["alimentacao"] },
   { re: /^\/motorista-app\/admin\/entregadores(\/|$)/, areas: ["entregas"] },
-  { re: /^\/motorista-app\/admin\/\d+$/, metodo: "DELETE" },
+  { re: /^\/motorista-app\/admin\/[^/]+$/, metodo: "DELETE" },
   { re: /^\/motorista-app\/admin\/agendamentos(\/|$)/, areas: ["motoristas"] },
   { re: /^\/motorista-app\/admin(\/|$)/, areas: ["motoristas", "entregas"] },
   { re: /^\/motorista-app\/corrida\/simular$/, areas: ["motoristas"] },
