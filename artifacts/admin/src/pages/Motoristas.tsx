@@ -484,7 +484,7 @@ export default function Motoristas() {
                           <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ color: conf.color, backgroundColor: conf.bg }}>
                             {conf.label}
                           </span>
-                          <span className="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
+                          <span className="hidden text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
                             {TIPO_LABEL[m.tipo_veiculo] || m.tipo_veiculo}
                           </span>
                         </div>
