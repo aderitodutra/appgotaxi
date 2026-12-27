@@ -60,6 +60,9 @@ export interface ProUser {
   codigo_referral?: string | null;
   aceita_pagamento_direto?: boolean;
   aceita_pagamento_app?: boolean;
+  aceita_dinheiro?: boolean;
+  aceita_pix_direto?: boolean;
+  aceita_cartao_direto?: boolean;
   genero?: "feminino" | "masculino" | null;
   aceita_passageiros?: "todos" | "somente_mulheres";
   aceita_entregas?: boolean;
