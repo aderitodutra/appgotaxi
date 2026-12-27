@@ -69,6 +69,15 @@ router.get("/categorias", async (_req, res) => {
 
 // Tarifa mínima cobre os primeiros KM_FRANQUIA km; cada km além disso soma taxa_por_km.
 const KM_FRANQUIA = 2.5;
+// Só motoristas até este raio da origem recebem a corrida e entram no preço da aproximação.
+const RAIO_CORRIDA_KM = 20;
+function distanciaOrigemSql(lat: number, lng: number): string {
+  return `(6371 * acos(LEAST(1.0,
+    cos(radians(${lat})) * cos(radians(ma.lat)) *
+    cos(radians(ma.lng) - radians(${lng})) +
+    sin(radians(${lat})) * sin(radians(ma.lat))
+  )))`;
+}
 function precoCorrida(tariff: { taxa_minima: unknown; taxa_por_km: unknown }, km: number): number {
   return Number(tariff.taxa_minima) + Math.max(0, km - KM_FRANQUIA) * Number(tariff.taxa_por_km);
 }
@@ -110,6 +119,7 @@ router.post("/estimativa", async (req, res) => {
       WHERE ma.online = true AND ma.lat IS NOT NULL AND ma.lng IS NOT NULL
         AND ma.ultimo_ping > NOW() - INTERVAL '3 minutes'
         AND ma.status = 'aprovado'
+        AND ${distanciaOrigemSql(coords[0], coords[1])} <= ${RAIO_CORRIDA_KM}
         AND (
           ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true AND ${aceitaFormaDiretaSql(formaLiteral(forma_pagamento), "ma")})
           OR ('${paymentSource}' IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true)
@@ -214,6 +224,7 @@ router.post("/solicitar", async (req, res) => {
           AND ma.lat IS NOT NULL AND ma.lng IS NOT NULL
           AND ma.ultimo_ping > NOW() - INTERVAL '3 minutes'
           AND ma.status = 'aprovado'
+          AND ${distanciaOrigemSql(coords[0], coords[1])} <= ${RAIO_CORRIDA_KM}
           AND (
             ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true AND ${filtroForma})
             OR ('${paymentSource}' IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true)
