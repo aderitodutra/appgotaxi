@@ -18,8 +18,6 @@ type Regra = {
   areas?: string[];
   /** Áreas com acesso só de leitura (GET), mesmo com "alterar". */
   leitura?: string[];
-  /** A rota só consulta, então "ver" basta em qualquer método. */
-  consulta?: boolean;
   livre?: boolean;
 };
 
@@ -39,8 +37,8 @@ const REGRAS: Regra[] = [
   { re: /^\/motorista-app\/admin\/\d+$/, metodo: "DELETE" },
   { re: /^\/motorista-app\/admin\/agendamentos(\/|$)/, areas: ["motoristas"] },
   { re: /^\/motorista-app\/admin(\/|$)/, areas: ["motoristas", "entregas"] },
-  { re: /^\/motorista-app\/corrida\/simular$/, areas: ["motoristas"], consulta: true },
-  { re: /^\/motorista-app\/entrega\/simular$/, areas: ["entregas", "delivery"], consulta: true },
+  { re: /^\/motorista-app\/corrida\/simular$/, areas: ["motoristas"] },
+  { re: /^\/motorista-app\/entrega\/simular$/, areas: ["entregas", "delivery"] },
   { re: /^\/admin\/(categorias-corrida|modelos-veiculo|motivos-cancelamento)(\/|$)/, areas: ["motoristas"] },
   { re: /^\/admin\/indicacao(\/|$)/, areas: ["afiliados", "motoristas", "entregas", "delivery", "parceiros", "usuarios"] },
   { re: /^\/entregas?\/admin(\/|$)/, areas: ["entregas"] },
@@ -71,7 +69,7 @@ export function funcionarioPodeAcessar(req: Request, permissoes: Permissoes): bo
   const regra = REGRAS.find((r) => r.re.test(path) && (!r.metodo || r.metodo === metodo));
   if (!regra) return false;
   if (regra.livre) return true;
-  const leitura = metodo === "GET" || metodo === "HEAD" || !!regra.consulta;
+  const leitura = metodo === "GET" || metodo === "HEAD";
   if ((regra.areas || []).some((a) => permissoes[a] === "alterar" || (leitura && permissoes[a] === "ver"))) return true;
   return leitura && (regra.leitura || []).some((a) => !!permissoes[a]);
 }
