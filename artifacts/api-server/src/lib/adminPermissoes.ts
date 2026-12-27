@@ -41,7 +41,7 @@ const REGRAS: Regra[] = [
   { re: /^\/motorista-app\/corrida\/simular$/, areas: ["motoristas"] },
   { re: /^\/motorista-app\/entrega\/simular$/, areas: ["entregas", "delivery"] },
   { re: /^\/admin\/(categorias-corrida|modelos-veiculo|motivos-cancelamento)(\/|$)/, areas: ["motoristas"] },
-  { re: /^\/admin\/indicacao(\/|$)/, areas: ["afiliados", "motoristas", "entregas", "delivery", "parceiros", "usuarios"] },
+  { re: /^\/admin\/indicacao(\/|$)/, areas: ["afiliados"], leitura: ["motoristas", "entregas", "delivery", "parceiros", "usuarios"] },
   { re: /^\/entregas?\/admin(\/|$)/, areas: ["entregas"] },
   { re: /^\/delivery\/admin(\/|$)/, areas: ["delivery"] },
   { re: /^\/ecommerce\/admin(\/|$)/, areas: ["ecommerce"] },
