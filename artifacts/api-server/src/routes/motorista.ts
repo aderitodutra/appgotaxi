@@ -5,6 +5,7 @@ import { customerIdFromRequest } from "../lib/customerToken";
 import { roadRoute } from "../lib/roadDistance";
 import { ensureEntregasTable, sendFcmNotification } from "./motorista-app";
 import { ensureDestinoMotorista, destinoCompativelSql } from "../lib/motoristaDestino";
+import { aceitaFormaDiretaSql, formaLiteral } from "../lib/formaDireta";
 import { carteiraServicosAtiva, configCancelamento, ensureViagemSchema, filtroGeneroSql, generoDoUsuario, reservarTaxas, taxasPendentesDoCliente } from "../lib/viagemMulher";
 
 const router: IRouter = Router();
@@ -79,7 +80,7 @@ function estimaEspera(tipo: string): number {
 // ── POST /api/motorista/estimativa — mesma regra de preço do /solicitar ─────
 router.post("/estimativa", async (req, res) => {
   try {
-    const { lat_origem, lng_origem, lat_destino, lng_destino, categoria_nome, payment_source, somente_mulher } = req.body;
+    const { lat_origem, lng_origem, lat_destino, lng_destino, categoria_nome, payment_source, forma_pagamento, somente_mulher } = req.body;
     const coords = [lat_origem, lng_origem, lat_destino, lng_destino].map(Number);
     const validCoords = coords.every(Number.isFinite)
       && Math.abs(coords[0]) <= 90 && Math.abs(coords[2]) <= 90
@@ -110,7 +111,7 @@ router.post("/estimativa", async (req, res) => {
         AND ma.ultimo_ping > NOW() - INTERVAL '3 minutes'
         AND ma.status = 'aprovado'
         AND (
-          ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true)
+          ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true AND ${aceitaFormaDiretaSql(formaLiteral(forma_pagamento), "ma")})
           OR ('${paymentSource}' IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true)
         )
         AND EXISTS (SELECT 1 FROM motorista_categorias mc WHERE mc.motorista_id = ma.id AND mc.categoria_nome = '${esc(categoria)}')
@@ -157,7 +158,7 @@ router.post("/solicitar", async (req, res) => {
     const empresaId = Number(empresa_id || 1);
     // Whitelist enum-like fields to prevent SQL injection (these are interpolated into raw SQL below)
     const ALLOWED_TIPOS = new Set(["economico", "conforto", "premium", "GoTaxi X", "GoTaxi Plus", "GoTaxi Black"]);
-    const ALLOWED_PAG = new Set(["pix", "dinheiro", "credito", "debito", "vr", "sodexo", "credito_gotaxi"]);
+    const ALLOWED_PAG = new Set(["pix", "dinheiro", "maquininha", "credito", "debito", "vr", "sodexo", "credito_gotaxi"]);
     const ALLOWED_PAYMENT_SOURCES = new Set(["direto", "mercado_pago", "wallet"]);
     const tipoSafe = ALLOWED_TIPOS.has(String(tipo_veiculo)) ? String(tipo_veiculo) : "economico";
     const pagSafe = ALLOWED_PAG.has(String(forma_pagamento)) ? String(forma_pagamento) : "dinheiro";
@@ -199,7 +200,7 @@ router.post("/solicitar", async (req, res) => {
     if (validCoords && requestedCategory) {
       await ensureDestinoMotorista();
       await ensureEntregasTable();
-      const nearestRows = await db.execute(`
+      const nearestSql = (filtroForma: string) => `
         SELECT ma.id, ma.nome, ma.veiculo_modelo, ma.veiculo_cor, ma.veiculo_placa,
           ma.avaliacao_media, ma.lat, ma.lng, ma.fcm_token, (
           6371 * acos(LEAST(1.0,
@@ -214,7 +215,7 @@ router.post("/solicitar", async (req, res) => {
           AND ma.ultimo_ping > NOW() - INTERVAL '3 minutes'
           AND ma.status = 'aprovado'
           AND (
-            ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true)
+            ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true AND ${filtroForma})
             OR ('${paymentSource}' IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true)
           )
           AND EXISTS (
@@ -237,9 +238,16 @@ router.post("/solicitar", async (req, res) => {
           ${filtroGenero}
         ORDER BY distancia_motorista_km ASC
         LIMIT 1
-      `);
+      `;
+      const nearestRows = await db.execute(nearestSql(aceitaFormaDiretaSql(formaLiteral(pagSafe), "ma")));
       selectedDriver = nearestRows.rows[0] as any;
       pickupKm = Math.max(0, Number(selectedDriver?.distancia_motorista_km ?? 0));
+      // O preço segue a estimativa (que não conhece a forma direta): a busca é sem o filtro da forma.
+      if (selectedDriver && paymentSource === "direto") {
+        const precoRows = await db.execute(nearestSql("true"));
+        const precoKm = Number((precoRows.rows[0] as any)?.distancia_motorista_km);
+        if (Number.isFinite(precoKm)) pickupKm = Math.min(pickupKm, Math.max(0, precoKm));
+      }
     }
     if (!selectedDriver && somenteMulher) {
       return res.status(409).json({ error: "no_female_driver_available", message: "Nenhuma motorista mulher disponível agora. Tente de novo em instantes ou desligue a opção para chamar qualquer motorista." });
@@ -560,7 +568,7 @@ router.get("/disponiveis", async (req, res) => {
       ? `JOIN motorista_categorias mc ON mc.motorista_id = ma.id AND mc.categoria_nome = '${esc(catParam)}'`
       : "";
     const paymentFilter = paymentSourceParam === "direto"
-      ? "AND ma.aceita_pagamento_direto = true"
+      ? `AND ma.aceita_pagamento_direto = true AND ${aceitaFormaDiretaSql(formaLiteral(req.query.forma_pagamento), "ma")}`
       : paymentSourceParam === "mercado_pago" || paymentSourceParam === "wallet"
         ? "AND ma.aceita_pagamento_app = true"
         : "";

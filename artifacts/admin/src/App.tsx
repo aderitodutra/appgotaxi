@@ -37,6 +37,8 @@ import Servicos from "@/pages/Servicos";
 import PushNotifications from "@/pages/PushNotifications";
 import Tracking from "@/pages/Tracking";
 import MotivosCancelamento from "@/pages/MotivosCancelamento";
+import LideresMotoristas from "@/pages/LideresMotoristas";
+import ExcluirMotorista from "@/pages/ExcluirMotorista";
 import Destaques from "@/pages/Destaques";
 import AfiliadosAdmin from "@/pages/AfiliadosAdmin";
 import Videos from "@/pages/Videos";
@@ -96,6 +98,8 @@ function AppRoutes() {
         <Route path="/tur-viagens-docs" component={TurViagensDocs} />
         <Route path="/agendamentos" component={Agendamentos} />
         <Route path="/motivos-cancelamento" component={MotivosCancelamento} />
+        <Route path="/motoristas-lideres" component={LideresMotoristas} />
+        <Route path="/motoristas-excluir" component={ExcluirMotorista} />
         <Route path="/servicos" component={Servicos} />
         <Route path="/push" component={PushNotifications} />
         <Route path="/tracking" component={Tracking} />

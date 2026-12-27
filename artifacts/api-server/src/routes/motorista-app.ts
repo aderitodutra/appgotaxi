@@ -18,6 +18,7 @@ import { normalizarTelefone, telefoneNormalizadoSql } from "../lib/telefone";
 import { gerarComissaoCliente, resolveAfiliadoByCode } from "../lib/comissaoAfiliado";
 import { ensureViagemSchema, fotoMotoristaObrigatoria, liberarTaxasReservadas, normalizarGenero, quitarTaxas, taxasCobradasNaSemana } from "../lib/viagemMulher";
 import { requireAdmin } from "../lib/adminAuth";
+import { aceitaFormaDiretaSql, formaLiteral } from "../lib/formaDireta";
 import { divisaoCarteira, divisaoServico, liquidoServico, pctApp } from "../lib/divisaoCarteira";
 import { enviarFcmV1, fcmV1Configurado } from "../lib/fcmV1";
 
@@ -146,7 +147,11 @@ async function ensureTable() {
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS indicado_por VARCHAR(20)`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_direto BOOLEAN NOT NULL DEFAULT true`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pagamento_app BOOLEAN NOT NULL DEFAULT true`);
+  await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_dinheiro BOOLEAN NOT NULL DEFAULT true`);
+  await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_pix_direto BOOLEAN NOT NULL DEFAULT true`);
+  await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_cartao_direto BOOLEAN NOT NULL DEFAULT true`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS aceita_entregas BOOLEAN NOT NULL DEFAULT false`);
+  await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS lider_cidade BOOLEAN NOT NULL DEFAULT false`);
   await db.execute(sql`ALTER TABLE motoristas_app ADD COLUMN IF NOT EXISTS fcm_canal TEXT`);
   await db.execute(sql`
     UPDATE motoristas_app SET
@@ -526,7 +531,8 @@ router.post("/cadastro", async (req: Request, res: Response) => {
       INSERT INTO motoristas_app (nome, telefone, senha_pin, cpf, email, cidade, estado, tipo_profissional, indicado_por, genero)
       VALUES (${nome}, ${telefoneNum}, ${String(pin)}, ${cpf || null}, ${email || null}, ${cidade || null}, ${estado || null}, ${tipo}, ${indicado_por || null}, ${genero})
        RETURNING id, nome, telefone, status, tipo_profissional, criado_em,
-                 aceita_pagamento_direto, aceita_pagamento_app, genero, aceita_passageiros, foto
+                 aceita_pagamento_direto, aceita_pagamento_app, aceita_dinheiro, aceita_pix_direto, aceita_cartao_direto,
+                 genero, aceita_passageiros, foto
     `);
     const motorista = rows.rows[0] as any;
     const codigo_referral = gerarCodigoReferral(nome, motorista.id);
@@ -554,7 +560,8 @@ router.post("/login", async (req: Request, res: Response) => {
              doc_cnh_status, doc_veiculo_status, doc_selfie_status,
              percentual_repasse, saldo, total_ganhos, total_corridas, avaliacao_media, criado_em,
               status_repasse, pix_tipo, pix_chave, pix_imagem_url, codigo_referral,
-              aceita_pagamento_direto, aceita_pagamento_app, aceita_entregas
+              aceita_pagamento_direto, aceita_pagamento_app, aceita_entregas,
+              aceita_dinheiro, aceita_pix_direto, aceita_cartao_direto
       FROM motoristas_app WHERE ${telefoneNormalizadoSql("telefone")} = ${normalizarTelefone(telefone)} AND senha_pin = ${String(pin)} AND ativo = true
     `);
     if (!rows.rows.length) return res.status(401).json({ error: "Telefone ou PIN incorretos" });
@@ -599,7 +606,8 @@ router.get("/perfil", async (req: Request, res: Response) => {
              doc_cnh_status, doc_veiculo_status, doc_selfie_status,
              percentual_repasse, saldo, total_ganhos, total_corridas, avaliacao_media, criado_em,
               status_repasse, pix_tipo, pix_chave, pix_imagem_url, codigo_referral,
-              aceita_pagamento_direto, aceita_pagamento_app, aceita_entregas
+              aceita_pagamento_direto, aceita_pagamento_app, aceita_entregas,
+              aceita_dinheiro, aceita_pix_direto, aceita_cartao_direto
       FROM motoristas_app WHERE id = ${motoristaId}
     `);
     if (!rows.rows.length) return res.status(404).json({ error: "Motorista não encontrado" });
@@ -691,6 +699,39 @@ router.patch("/admin/:id/pin", requireAdmin, async (req: Request, res: Response)
     return res.json({ ok: true });
   } catch (e) {
     console.error("admin pin error:", e);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
+// Líder da cidade: só 1 motorista por cidade/UF; marcar outro tira o selo do anterior.
+router.patch("/admin/:id/lider", requireAdmin, async (req: Request, res: Response) => {
+  await ensureTable();
+  const id = parseInt(String(req.params.id));
+  if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: "ID inválido" });
+  const lider = req.body?.lider === true;
+  try {
+    const resultado = await db.transaction(async tx => {
+      const r = await tx.execute(sql`SELECT id, TRIM(cidade) AS cidade, UPPER(TRIM(COALESCE(estado, ''))) AS uf
+        FROM motoristas_app WHERE id = ${id} AND tipo_profissional = 'motorista' FOR UPDATE`);
+      const m = r.rows[0] as any;
+      if (!m) return { status: 404, body: { error: "Motorista não encontrado" } };
+      if (!lider) {
+        await tx.execute(sql`UPDATE motoristas_app SET lider_cidade = false WHERE id = ${id}`);
+        return { status: 200, body: { ok: true, lider: false, substituido: null } };
+      }
+      if (!m.cidade) return { status: 400, body: { error: "Motorista sem cidade no cadastro" } };
+      const cidade = String(m.cidade).toLowerCase();
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`lider:${cidade}|${m.uf}`}))`);
+      const antes = await tx.execute(sql`UPDATE motoristas_app SET lider_cidade = false
+        WHERE lider_cidade AND id <> ${id} AND tipo_profissional = 'motorista'
+          AND LOWER(TRIM(COALESCE(cidade, ''))) = ${cidade} AND UPPER(TRIM(COALESCE(estado, ''))) = ${m.uf}
+        RETURNING id, nome`);
+      await tx.execute(sql`UPDATE motoristas_app SET lider_cidade = true WHERE id = ${id}`);
+      return { status: 200, body: { ok: true, lider: true, substituido: antes.rows[0] ?? null } };
+    });
+    return res.status(resultado.status).json(resultado.body);
+  } catch (e) {
+    console.error("admin lider error:", e);
     return res.status(500).json({ error: "server_error" });
   }
 });
@@ -863,7 +904,7 @@ router.post("/excluir-conta", async (req: Request, res: Response) => {
     await db.execute(sql`
       UPDATE motoristas_app SET
         nome = 'Conta excluída', telefone = ${`excluido-${motoristaId}`},
-        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false,
+        cpf = NULL, email = NULL, foto = NULL, senha_pin = NULL, ativo = false, lider_cidade = false,
         doc_cnh = NULL, doc_veiculo = NULL, doc_selfie = NULL, doc_antecedentes = NULL, doc_rg = NULL
       WHERE id = ${motoristaId}
     `);
@@ -898,7 +939,10 @@ router.put("/perfil", async (req: Request, res: Response) => {
   await ensureTable();
   const motoristaId = getMotoristaId(req);
   if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
-  const { nome, email, cidade, estado, veiculo_marca, veiculo_modelo, veiculo_ano, veiculo_cor, veiculo_placa, tipo_veiculo, selected_categoria_ids, aceita_pagamento_direto, aceita_pagamento_app } = req.body;
+  const { nome, email, cidade, estado, veiculo_marca, veiculo_modelo, veiculo_ano, veiculo_cor, veiculo_placa, tipo_veiculo, selected_categoria_ids, aceita_pagamento_direto, aceita_pagamento_app, aceita_dinheiro, aceita_pix_direto, aceita_cartao_direto } = req.body;
+  for (const [campo, v] of Object.entries({ aceita_dinheiro, aceita_pix_direto, aceita_cartao_direto })) {
+    if (v !== undefined && typeof v !== "boolean") return res.status(400).json({ error: `${campo} deve ser booleano` });
+  }
   if (aceita_pagamento_direto !== undefined && typeof aceita_pagamento_direto !== "boolean") {
     return res.status(400).json({ error: "aceita_pagamento_direto deve ser booleano" });
   }
@@ -917,6 +961,9 @@ router.put("/perfil", async (req: Request, res: Response) => {
       UPDATE motoristas_app SET
         nome = COALESCE(${nome || null}, nome),
         email = COALESCE(${email || null}, email),
+        lider_cidade = lider_cidade
+          AND LOWER(TRIM(COALESCE(${cidade || null}, cidade, ''))) = LOWER(TRIM(COALESCE(cidade, '')))
+          AND UPPER(TRIM(COALESCE(${estado || null}, estado, ''))) = UPPER(TRIM(COALESCE(estado, ''))),
         cidade = COALESCE(${cidade || null}, cidade),
         estado = COALESCE(${estado || null}, estado),
         veiculo_marca = COALESCE(${veiculo_marca || null}, veiculo_marca),
@@ -927,9 +974,20 @@ router.put("/perfil", async (req: Request, res: Response) => {
         tipo_veiculo = COALESCE(${tipo_veiculo || null}, tipo_veiculo),
         aceita_pagamento_direto = COALESCE(${aceita_pagamento_direto ?? null}, aceita_pagamento_direto),
         aceita_pagamento_app = COALESCE(${aceita_pagamento_app ?? null}, aceita_pagamento_app),
+        aceita_dinheiro = COALESCE(${aceita_dinheiro ?? null}, aceita_dinheiro),
+        aceita_pix_direto = COALESCE(${aceita_pix_direto ?? null}, aceita_pix_direto),
+        aceita_cartao_direto = COALESCE(${aceita_cartao_direto ?? null}, aceita_cartao_direto),
         atualizado_em = NOW()
       WHERE id = ${motoristaId}
     `);
+    if (aceita_pagamento_direto === true) {
+      await db.execute(sql`UPDATE motoristas_app
+        SET aceita_dinheiro = true, aceita_pix_direto = true, aceita_cartao_direto = true
+        WHERE id = ${motoristaId} AND NOT (aceita_dinheiro OR aceita_pix_direto OR aceita_cartao_direto)`);
+    }
+    await db.execute(sql`UPDATE motoristas_app SET aceita_pagamento_direto = false
+      WHERE id = ${motoristaId} AND aceita_pagamento_direto
+        AND NOT (aceita_dinheiro OR aceita_pix_direto OR aceita_cartao_direto)`);
 
     // Save driver's selected categories (driver chooses which to work in)
     if (veiculo_modelo !== undefined || selected_categoria_ids !== undefined) {
@@ -1270,6 +1328,49 @@ router.delete("/despesas/:id", async (req: Request, res: Response) => {
   }
 });
 
+// ── GET /mapa-chamadas ─────────────────────────────────────────────────────────
+// Pedidos de corrida e entrega da última hora perto do profissional, agrupados
+// em quadrados de ~1 km (só o centro do quadrado, nunca o endereço do cliente).
+router.get("/mapa-chamadas", async (req: Request, res: Response) => {
+  const motoristaId = getMotoristaId(req);
+  if (!motoristaId) return res.status(401).json({ error: "Não autenticado" });
+  try {
+    let lat = Number(req.query.lat);
+    let lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      const r = await db.execute(sql`SELECT lat, lng FROM motoristas_app WHERE id = ${motoristaId}`);
+      const m = r.rows[0] as any;
+      lat = Number(m?.lat); lng = Number(m?.lng);
+      if (!m || m.lat == null || !Number.isFinite(lat) || !Number.isFinite(lng)) return res.json([]);
+    }
+    // Filtra pelos quadrados de ~1 km, não pelo ponto exato, para não revelar a posição do pedido.
+    const centroLat = Math.round(lat * 100) / 100;
+    const centroLng = Math.round(lng * 100) / 100;
+    const r = await db.execute(sql`
+      WITH pts AS (
+        SELECT lat_origem::float AS lat, lng_origem::float AS lng FROM corridas
+         WHERE criado_em > NOW() - INTERVAL '60 minutes' AND lat_origem IS NOT NULL AND lng_origem IS NOT NULL
+        UNION ALL
+        SELECT coleta_lat::float, coleta_lng::float FROM entregas
+         WHERE criado_em > NOW() - INTERVAL '60 minutes' AND coleta_lat IS NOT NULL AND coleta_lng IS NOT NULL
+      )
+      , grupos AS (
+        SELECT ROUND(lat::numeric, 2)::float AS lat, ROUND(lng::numeric, 2)::float AS lng FROM pts
+      )
+      SELECT lat, lng, COUNT(*)::int AS total
+        FROM grupos
+       WHERE ABS(lat - ${centroLat}) < 0.15 AND ABS(lng - ${centroLng}) < 0.15
+       GROUP BY 1, 2
+       ORDER BY total DESC
+       LIMIT 60
+    `);
+    return res.json(r.rows);
+  } catch (err) {
+    console.error("[mapa-chamadas]", err);
+    return res.status(500).json({ error: "Erro ao carregar o mapa de chamadas" });
+  }
+});
+
 // ── GET /stats ─────────────────────────────────────────────────────────────────
 router.get("/stats", async (req: Request, res: Response) => {
   await ensureTable();
@@ -1395,6 +1496,7 @@ router.get("/admin/list", requireAdmin, async (req: Request, res: Response) => {
              m.tipo_veiculo, m.veiculo_marca, m.veiculo_modelo, m.veiculo_ano, m.veiculo_placa,
              m.doc_cnh_status, m.doc_veiculo_status, m.doc_selfie_status,
              m.total_corridas, m.avaliacao_media, m.criado_em,
+             TRIM(m.cidade) AS cidade, UPPER(TRIM(m.estado)) AS estado, m.lider_cidade,
              COALESCE(
                json_agg(json_build_object('categoria_id', mc.categoria_id, 'categoria_nome', mc.categoria_nome) ORDER BY mc.categoria_id)
                FILTER (WHERE mc.categoria_id IS NOT NULL), '[]'
@@ -1620,7 +1722,7 @@ router.get("/corrida-pendente", async (req: Request, res: Response) => {
       JOIN motoristas_app ma ON ma.id = cs.motorista_id
       WHERE cs.motorista_id = ${motoristaId} AND cs.status = 'aguardando'
         AND (
-          (COALESCE(cs.payment_source, 'direto') = 'direto' AND ma.aceita_pagamento_direto = true)
+          (COALESCE(cs.payment_source, 'direto') = 'direto' AND ma.aceita_pagamento_direto = true AND ${aceitaFormaDiretaSql("cs.forma_pagamento", "ma")})
           OR (cs.payment_source = 'mercado_pago' AND ma.aceita_pagamento_app = true AND EXISTS (SELECT 1 FROM motorista_mercado_pago_connections mp WHERE mp.motorista_id = ma.id AND mp.status = 'active' AND (mp.expires_at > NOW() OR mp.encrypted_refresh_token IS NOT NULL)))
           OR (cs.payment_source = 'wallet' AND ma.aceita_pagamento_app = true)
         )
@@ -2225,7 +2327,7 @@ router.get("/entrega-pendente", async (req: Request, res: Response) => {
         AND (ma.tipo_profissional <> 'motorista' OR NOT EXISTS (SELECT 1 FROM corridas_solicitadas ca
           WHERE ca.motorista_id = ${motoristaId} AND ca.status IN ('aceita', 'em_andamento', 'finalizando_pagamento') AND ca.criado_em > NOW() - INTERVAL '12 hours'))
         AND (
-          (COALESCE(es.payment_source, 'direto') = 'direto' AND ma.aceita_pagamento_direto = true)
+          (COALESCE(es.payment_source, 'direto') = 'direto' AND ma.aceita_pagamento_direto = true AND ${aceitaFormaDiretaSql("es.forma_pagamento", "ma")})
           OR (es.payment_source IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true AND EXISTS (SELECT 1 FROM motorista_mercado_pago_connections mp WHERE mp.motorista_id = ma.id AND mp.status = 'active' AND (mp.expires_at > NOW() OR mp.encrypted_refresh_token IS NOT NULL)))
         )
       ORDER BY criado_em DESC LIMIT 1
@@ -2920,7 +3022,7 @@ export async function dispatchEntregaToEntregadores(entrega: any): Promise<{ dis
         AND (tipo_profissional IN ('entregador','delivery')
           OR (tipo_profissional = 'motorista' AND aceita_entregas = true AND status = 'aprovado' AND online = true))
         AND (
-          (COALESCE('${esc(String(entrega.payment_source || "direto"))}', 'direto') = 'direto' AND aceita_pagamento_direto = true)
+          (COALESCE('${esc(String(entrega.payment_source || "direto"))}', 'direto') = 'direto' AND aceita_pagamento_direto = true AND ${aceitaFormaDiretaSql(formaLiteral(entrega.forma_pagamento))})
           OR ('${esc(String(entrega.payment_source || "direto"))}' IN ('mercado_pago', 'wallet') AND aceita_pagamento_app = true AND EXISTS (SELECT 1 FROM motorista_mercado_pago_connections mp WHERE mp.motorista_id = motoristas_app.id AND mp.status = 'active' AND (mp.expires_at > NOW() OR mp.encrypted_refresh_token IS NOT NULL)))
         )
     `));
