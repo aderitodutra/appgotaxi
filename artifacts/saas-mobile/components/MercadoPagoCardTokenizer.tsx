@@ -3,6 +3,7 @@ import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from "rea
 import { Feather } from "@expo/vector-icons";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { setMercadoPagoDeviceId } from "@/api/payments";
 
 type Props = {
   visible: boolean;
@@ -25,6 +26,7 @@ function tokenizerHtml(publicKey: string, sandbox: boolean, mode: "register" | "
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
   <script src="https://sdk.mercadopago.com/js/v2"></script>
+  <script src="https://www.mercadopago.com/v2/security.js" view="checkout"></script>
   <style>
     *{box-sizing:border-box}body{margin:0;padding:20px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f8fafc;color:#0f172a}
     .notice{padding:10px 12px;border-radius:10px;background:#e0f2fe;color:#0369a1;font-size:12px;margin-bottom:16px}
@@ -43,6 +45,10 @@ function tokenizerHtml(publicKey: string, sandbox: boolean, mode: "register" | "
   </form>
   <script>
     const send = (value) => window.ReactNativeWebView.postMessage(JSON.stringify(value));
+    const deviceId = async () => {
+      for (let i = 0; i < 30 && !window.MP_DEVICE_SESSION_ID; i++) await new Promise((r) => setTimeout(r, 100));
+      return String(window.MP_DEVICE_SESSION_ID || "");
+    };
     const errorBox = document.getElementById("error");
     const input = document.getElementById("security-code");
     const button = document.getElementById("submit");
@@ -69,7 +75,7 @@ function tokenizerHtml(publicKey: string, sandbox: boolean, mode: "register" | "
         const result = await mp.createCardToken({ cardId, securityCode });
         input.value = "";
         if (!result || !result.id) throw new Error("token_failed");
-        send({ type: "token", token: result.id });
+        send({ type: "token", token: result.id, deviceId: await deviceId() });
       } catch {
         input.value = "";
         button.disabled = false;
@@ -87,6 +93,7 @@ function tokenizerHtml(publicKey: string, sandbox: boolean, mode: "register" | "
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
   <script src="https://sdk.mercadopago.com/js/v2"></script>
+  <script src="https://www.mercadopago.com/v2/security.js" view="checkout"></script>
   <style>
     *{box-sizing:border-box}body{margin:0;padding:20px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f8fafc;color:#0f172a}
     .notice{padding:10px 12px;border-radius:10px;background:#e0f2fe;color:#0369a1;font-size:12px;margin-bottom:16px}
@@ -125,6 +132,10 @@ function tokenizerHtml(publicKey: string, sandbox: boolean, mode: "register" | "
   </form>
   <script>
     const send = (value) => window.ReactNativeWebView.postMessage(JSON.stringify(value));
+    const deviceId = async () => {
+      for (let i = 0; i < 30 && !window.MP_DEVICE_SESSION_ID; i++) await new Promise((r) => setTimeout(r, 100));
+      return String(window.MP_DEVICE_SESSION_ID || "");
+    };
     const errorBox = document.getElementById("error");
     try {
       const mp = new MercadoPago(${safeKey}, { locale: "pt-BR" });
@@ -163,7 +174,7 @@ function tokenizerHtml(publicKey: string, sandbox: boolean, mode: "register" | "
               errorBox.textContent = "Confira os dados do cartão e tente novamente.";
               return;
             }
-            send({ type: "token", token: data.token });
+            deviceId().then((id) => send({ type: "token", token: data.token, deviceId: id }));
           },
           onFetching: () => {
             const progress = document.createElement("progress");
@@ -192,8 +203,9 @@ export default function MercadoPagoCardTokenizer({ visible, publicKey, sandbox, 
 
   const handleMessage = async (event: WebViewMessageEvent) => {
     try {
-      const message = JSON.parse(event.nativeEvent.data) as { type?: string; token?: string };
+      const message = JSON.parse(event.nativeEvent.data) as { type?: string; token?: string; deviceId?: string };
       if (message.type === "token" && typeof message.token === "string") {
+        setMercadoPagoDeviceId(typeof message.deviceId === "string" ? message.deviceId : "");
         await onToken(message.token);
       }
     } catch {

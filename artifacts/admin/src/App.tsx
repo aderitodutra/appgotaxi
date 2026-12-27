@@ -9,7 +9,7 @@ import EmpresasCorporativas from "@/pages/EmpresasCorporativas";
 import Usuarios from "@/pages/Usuarios";
 import Pedidos from "@/pages/Pedidos";
 import Modulos from "@/pages/Modulos";
-import Repasses from "@/pages/Repasses";
+import Repasses, { RepassesPagar } from "@/pages/Repasses";
 import Configuracoes from "@/pages/Configuracoes";
 import Corridas from "@/pages/Corridas";
 import Motoristas from "@/pages/Motoristas";
@@ -35,7 +35,10 @@ import TurViagensDocs from "@/pages/TurViagensDocs";
 import Agendamentos from "@/pages/Agendamentos";
 import Servicos from "@/pages/Servicos";
 import PushNotifications from "@/pages/PushNotifications";
+import Tracking from "@/pages/Tracking";
 import MotivosCancelamento from "@/pages/MotivosCancelamento";
+import LideresMotoristas from "@/pages/LideresMotoristas";
+import ExcluirMotorista from "@/pages/ExcluirMotorista";
 import Destaques from "@/pages/Destaques";
 import AfiliadosAdmin from "@/pages/AfiliadosAdmin";
 import Videos from "@/pages/Videos";
@@ -70,6 +73,7 @@ function AppRoutes() {
         <Route path="/empresas-corporativas" component={EmpresasCorporativas} />
         <Route path="/usuarios" component={Usuarios} />
         <Route path="/pedidos" component={Pedidos} />
+        <Route path="/repasses-pagar" component={RepassesPagar} />
         <Route path="/repasses" component={Repasses} />
         <Route path="/corridas" component={Corridas} />
         <Route path="/motoristas" component={Motoristas} />
@@ -94,8 +98,11 @@ function AppRoutes() {
         <Route path="/tur-viagens-docs" component={TurViagensDocs} />
         <Route path="/agendamentos" component={Agendamentos} />
         <Route path="/motivos-cancelamento" component={MotivosCancelamento} />
+        <Route path="/motoristas-lideres" component={LideresMotoristas} />
+        <Route path="/motoristas-excluir" component={ExcluirMotorista} />
         <Route path="/servicos" component={Servicos} />
         <Route path="/push" component={PushNotifications} />
+        <Route path="/tracking" component={Tracking} />
         <Route path="/destaques" component={Destaques} />
         <Route path="/afiliados-admin" component={AfiliadosAdmin} />
         <Route path="/videos" component={Videos} />

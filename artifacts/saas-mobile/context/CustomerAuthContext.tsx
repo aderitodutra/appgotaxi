@@ -54,6 +54,7 @@ type CustomerAuthContextType = {
   updateProfile: (data: { nome?: string; whatsapp?: string; novaSenha?: string; endereco?: string; formaPagamento?: FormaPagamento }) => Promise<{ ok: boolean; error?: string }>;
   uploadAvatar: (uri: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
+  excluirConta: (senha: string) => Promise<{ ok: boolean; error?: string }>;
 };
 
 const CustomerAuthContext = createContext<CustomerAuthContextType | null>(null);
@@ -253,10 +254,27 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
 
   const logout = useCallback(async () => { await save(null); }, []);
 
+  const excluirConta = useCallback(async (senha: string) => {
+    if (!customer) return { ok: false, error: "Não autenticado" };
+    try {
+      const res = await fetch(`${API_BASE}/auth/cliente-excluir-conta`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: customer.token, senha }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.message || "Não foi possível excluir a conta" };
+      await save(null);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Sem conexão com o servidor" };
+    }
+  }, [customer]);
+
   return (
     <CustomerAuthContext.Provider value={{
       customer, isLoaded, isLoggedIn: !!customer,
-      login, register, logout, updateProfile, uploadAvatar, definirGenero,
+      login, register, logout, updateProfile, uploadAvatar, definirGenero, excluirConta,
     }}>
       {children}
     </CustomerAuthContext.Provider>

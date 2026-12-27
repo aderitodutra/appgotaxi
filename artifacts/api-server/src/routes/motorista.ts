@@ -3,8 +3,10 @@ import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { roadRoute } from "../lib/roadDistance";
+import { ensureEntregasTable, sendFcmNotification } from "./motorista-app";
 import { ensureDestinoMotorista, destinoCompativelSql } from "../lib/motoristaDestino";
-import { configCancelamento, ensureViagemSchema, filtroGeneroSql, generoDoUsuario, reservarTaxas, taxasPendentesDoCliente } from "../lib/viagemMulher";
+import { aceitaFormaDiretaSql, formaLiteral } from "../lib/formaDireta";
+import { carteiraServicosAtiva, configCancelamento, ensureViagemSchema, filtroGeneroSql, generoDoUsuario, reservarTaxas, taxasPendentesDoCliente } from "../lib/viagemMulher";
 
 const router: IRouter = Router();
 
@@ -67,6 +69,18 @@ router.get("/categorias", async (_req, res) => {
 
 // Tarifa mínima cobre os primeiros KM_FRANQUIA km; cada km além disso soma taxa_por_km.
 const KM_FRANQUIA = 2.5;
+// Só motoristas até a "Dist. chamada (km)" da categoria recebem a corrida e entram no preço da aproximação.
+function raioChamadaKm(tariff: { dist_chamada_km?: unknown }): number {
+  const km = Number(tariff.dist_chamada_km);
+  return Number.isFinite(km) && km > 0 ? km : 5;
+}
+function distanciaOrigemSql(lat: number, lng: number): string {
+  return `(6371 * acos(LEAST(1.0,
+    cos(radians(${lat})) * cos(radians(ma.lat)) *
+    cos(radians(ma.lng) - radians(${lng})) +
+    sin(radians(${lat})) * sin(radians(ma.lat))
+  )))`;
+}
 function precoCorrida(tariff: { taxa_minima: unknown; taxa_por_km: unknown }, km: number): number {
   return Number(tariff.taxa_minima) + Math.max(0, km - KM_FRANQUIA) * Number(tariff.taxa_por_km);
 }
@@ -78,14 +92,14 @@ function estimaEspera(tipo: string): number {
 // ── POST /api/motorista/estimativa — mesma regra de preço do /solicitar ─────
 router.post("/estimativa", async (req, res) => {
   try {
-    const { lat_origem, lng_origem, lat_destino, lng_destino, categoria_nome, payment_source, somente_mulher } = req.body;
+    const { lat_origem, lng_origem, lat_destino, lng_destino, categoria_nome, payment_source, forma_pagamento, somente_mulher } = req.body;
     const coords = [lat_origem, lng_origem, lat_destino, lng_destino].map(Number);
     const validCoords = coords.every(Number.isFinite)
       && Math.abs(coords[0]) <= 90 && Math.abs(coords[2]) <= 90
       && Math.abs(coords[1]) <= 180 && Math.abs(coords[3]) <= 180;
     const categoria = String(categoria_nome || "");
     if (!validCoords || !categoria) return res.status(422).json({ error: "authoritative_quote_unavailable" });
-    const tariffRows = await db.execute(sql`SELECT taxa_minima, taxa_por_km FROM categorias_corrida WHERE nome = ${categoria} AND ativo = true LIMIT 1`);
+    const tariffRows = await db.execute(sql`SELECT taxa_minima, taxa_por_km, dist_chamada_km FROM categorias_corrida WHERE nome = ${categoria} AND ativo = true LIMIT 1`);
     const tariff = tariffRows.rows[0] as any;
     if (!tariff) return res.status(422).json({ error: "authoritative_quote_unavailable" });
     const rawSource = payment_source === "carteira" ? "wallet" : String(payment_source || "direto");
@@ -108,8 +122,9 @@ router.post("/estimativa", async (req, res) => {
       WHERE ma.online = true AND ma.lat IS NOT NULL AND ma.lng IS NOT NULL
         AND ma.ultimo_ping > NOW() - INTERVAL '3 minutes'
         AND ma.status = 'aprovado'
+        AND ${distanciaOrigemSql(coords[0], coords[1])} <= ${raioChamadaKm(tariff)}
         AND (
-          ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true)
+          ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true AND ${aceitaFormaDiretaSql(formaLiteral(forma_pagamento), "ma")})
           OR ('${paymentSource}' IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true)
         )
         AND EXISTS (SELECT 1 FROM motorista_categorias mc WHERE mc.motorista_id = ma.id AND mc.categoria_nome = '${esc(categoria)}')
@@ -156,7 +171,7 @@ router.post("/solicitar", async (req, res) => {
     const empresaId = Number(empresa_id || 1);
     // Whitelist enum-like fields to prevent SQL injection (these are interpolated into raw SQL below)
     const ALLOWED_TIPOS = new Set(["economico", "conforto", "premium", "GoTaxi X", "GoTaxi Plus", "GoTaxi Black"]);
-    const ALLOWED_PAG = new Set(["pix", "dinheiro", "credito", "debito", "vr", "sodexo", "credito_gotaxi"]);
+    const ALLOWED_PAG = new Set(["pix", "dinheiro", "maquininha", "credito", "debito", "vr", "sodexo", "credito_gotaxi"]);
     const ALLOWED_PAYMENT_SOURCES = new Set(["direto", "mercado_pago", "wallet"]);
     const tipoSafe = ALLOWED_TIPOS.has(String(tipo_veiculo)) ? String(tipo_veiculo) : "economico";
     const pagSafe = ALLOWED_PAG.has(String(forma_pagamento)) ? String(forma_pagamento) : "dinheiro";
@@ -164,6 +179,9 @@ router.post("/solicitar", async (req, res) => {
     const paymentSource = rawPaymentSource === "carteira" ? "wallet" : rawPaymentSource;
     if (!ALLOWED_PAYMENT_SOURCES.has(paymentSource)) {
       return res.status(400).json({ error: "payment_source_invalido", message: "payment_source deve ser direto, mercado_pago ou wallet" });
+    }
+    if (paymentSource === "wallet" && !(await carteiraServicosAtiva())) {
+      return res.status(403).json({ error: "wallet_disabled", message: "Pagamento com Carteira está desativado. Escolha outra forma de pagamento." });
     }
     const coords = [lat_origem, lng_origem, lat_destino, lng_destino].map(Number);
     const validCoords = coords.every(Number.isFinite)
@@ -176,7 +194,7 @@ router.post("/solicitar", async (req, res) => {
     }
     const requestedCategory = String(categoria_nome || tipo_veiculo || "");
     const tariffRows = requestedCategory
-      ? await db.execute(sql`SELECT nome, taxa_minima, taxa_por_km FROM categorias_corrida WHERE nome = ${requestedCategory} AND ativo = true LIMIT 1`)
+      ? await db.execute(sql`SELECT nome, taxa_minima, taxa_por_km, dist_chamada_km FROM categorias_corrida WHERE nome = ${requestedCategory} AND ativo = true LIMIT 1`)
       : { rows: [] };
     const tariff = tariffRows.rows[0] as any;
     if (!quotedKm || !tariff) {
@@ -194,9 +212,10 @@ router.post("/solicitar", async (req, res) => {
     const filtroGenero = filtroGeneroSql(passageiraMulher, somenteMulher);
     if (validCoords && requestedCategory) {
       await ensureDestinoMotorista();
-      const nearestRows = await db.execute(`
+      await ensureEntregasTable();
+      const nearestSql = (filtroForma: string) => `
         SELECT ma.id, ma.nome, ma.veiculo_modelo, ma.veiculo_cor, ma.veiculo_placa,
-          ma.avaliacao_media, ma.lat, ma.lng, (
+          ma.avaliacao_media, ma.lat, ma.lng, ma.fcm_token, (
           6371 * acos(LEAST(1.0,
             cos(radians(${coords[0]})) * cos(radians(ma.lat)) *
             cos(radians(ma.lng) - radians(${coords[1]})) +
@@ -208,8 +227,9 @@ router.post("/solicitar", async (req, res) => {
           AND ma.lat IS NOT NULL AND ma.lng IS NOT NULL
           AND ma.ultimo_ping > NOW() - INTERVAL '3 minutes'
           AND ma.status = 'aprovado'
+          AND ${distanciaOrigemSql(coords[0], coords[1])} <= ${raioChamadaKm(tariff)}
           AND (
-            ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true)
+            ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true AND ${filtroForma})
             OR ('${paymentSource}' IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true)
           )
           AND EXISTS (
@@ -218,12 +238,30 @@ router.post("/solicitar", async (req, res) => {
               AND mc.categoria_nome = '${esc(requestedCategory)}'
           )
           AND ${destinoCompativelSql(coords[2], coords[3])}
+          AND NOT EXISTS (
+            SELECT 1 FROM entregas_solicitadas ea
+            WHERE ea.profissional_id = ma.id AND ea.pedido_pdv_id IS NULL
+              AND ea.status IN ('aceita', 'em_andamento', 'finalizando_pagamento')
+              AND ea.criado_em > NOW() - INTERVAL '12 hours'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM pedidos_pdv pp
+            WHERE pp.boy_id = ma.id AND pp.status NOT IN ('entregue', 'cancelado')
+              AND pp.criado_em > NOW() - INTERVAL '12 hours'
+          )
           ${filtroGenero}
         ORDER BY distancia_motorista_km ASC
         LIMIT 1
-      `);
+      `;
+      const nearestRows = await db.execute(nearestSql(aceitaFormaDiretaSql(formaLiteral(pagSafe), "ma")));
       selectedDriver = nearestRows.rows[0] as any;
       pickupKm = Math.max(0, Number(selectedDriver?.distancia_motorista_km ?? 0));
+      // O preço segue a estimativa (que não conhece a forma direta): a busca é sem o filtro da forma.
+      if (selectedDriver && paymentSource === "direto") {
+        const precoRows = await db.execute(nearestSql("true"));
+        const precoKm = Number((precoRows.rows[0] as any)?.distancia_motorista_km);
+        if (Number.isFinite(precoKm)) pickupKm = Math.min(pickupKm, Math.max(0, precoKm));
+      }
     }
     if (!selectedDriver && somenteMulher) {
       return res.status(409).json({ error: "no_female_driver_available", message: "Nenhuma motorista mulher disponível agora. Tente de novo em instantes ou desligue a opção para chamar qualquer motorista." });
@@ -339,6 +377,17 @@ router.post("/solicitar", async (req, res) => {
           corrida.motorista_app_id = driver.id;
           corrida.motorista_app_nome = driver.nome;
           corrida.driver_dispatched = true;
+
+          if (driver.fcm_token) {
+            sendFcmNotification(
+              String(driver.fcm_token),
+              "🚗 Nova Corrida",
+              `R$ ${Number(valorTotal).toFixed(2).replace(".", ",")} • ${tripKm} km`,
+              { type: "corrida", corrida_id: String(corrida.id) },
+            ).catch((err) => console.error("[dispatch] push corrida:", err));
+          } else {
+            console.log(`[dispatch] motorista ${driver.id} sem fcm_token — push não enviado`);
+          }
         }
       } catch (dispatchErr) {
         console.error("dispatch error:", dispatchErr);
@@ -533,7 +582,7 @@ router.get("/disponiveis", async (req, res) => {
       ? `JOIN motorista_categorias mc ON mc.motorista_id = ma.id AND mc.categoria_nome = '${esc(catParam)}'`
       : "";
     const paymentFilter = paymentSourceParam === "direto"
-      ? "AND ma.aceita_pagamento_direto = true"
+      ? `AND ma.aceita_pagamento_direto = true AND ${aceitaFormaDiretaSql(formaLiteral(req.query.forma_pagamento), "ma")}`
       : paymentSourceParam === "mercado_pago" || paymentSourceParam === "wallet"
         ? "AND ma.aceita_pagamento_app = true"
         : "";

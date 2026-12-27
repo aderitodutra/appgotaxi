@@ -10,6 +10,7 @@ import {
   Dimensions,
   Animated,
   TouchableOpacity,
+  Image,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -19,6 +20,7 @@ import Colors from "@/constants/colors";
 import ClienteBottomNav from "@/components/ClienteBottomNav";
 import { useCustomerAuth } from "@/context/CustomerAuthContext";
 import { useLocalSearchParams } from "expo-router";
+import * as Location from "expo-location";
 const API_BASE = process.env.EXPO_PUBLIC_DOMAIN ? `https://${process.env.EXPO_PUBLIC_DOMAIN}/api` : "/api";
 
 const { width } = Dimensions.get("window");
@@ -83,6 +85,7 @@ interface EmpresaDestaque {
   cor: string;
   modulos: string[];
   destaque: boolean;
+  foto?: string | null;
   categoria: string;
   total_produtos: number;
 }
@@ -306,10 +309,14 @@ function EmpresaCard({ empresa }: { empresa: EmpresaDestaque }) {
   return (
     <Pressable onPress={handlePress} onPressIn={onPressIn} onPressOut={onPressOut} style={{ flex: 1 }}>
       <Animated.View style={{ transform: [{ scale }] }}>
-        <View style={[styles.empresaImagem, { backgroundColor: bgColor, aspectRatio: 1 }]}>
-          <View style={[styles.empresaIconCircle, { backgroundColor: empresa.cor }]}>
-            <Feather name={(iconInfo?.icon ?? "star") as any} size={22} color="#fff" />
-          </View>
+        <View style={[styles.empresaImagem, { backgroundColor: bgColor, aspectRatio: 1, overflow: "hidden" }]}>
+          {empresa.foto ? (
+            <Image source={{ uri: empresa.foto }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+          ) : (
+            <View style={[styles.empresaIconCircle, { backgroundColor: empresa.cor }]}>
+              <Feather name={(iconInfo?.icon ?? "star") as any} size={22} color="#fff" />
+            </View>
+          )}
           <View style={[styles.starBadge, { backgroundColor: empresa.cor }]}>
             <Feather name="star" size={9} color="#fff" />
           </View>
@@ -339,10 +346,22 @@ export default function ClienteHome() {
       .then(d => Array.isArray(d) ? setPromocoes(d.slice(0, 10)) : null)
       .catch(() => {});
 
-    fetch(`${API_BASE}/public/parceiros`)
-      .then(r => r.json())
-      .then(d => Array.isArray(d) ? setDestaques(d.filter((e: EmpresaDestaque) => e.destaque)) : null)
-      .catch(() => {});
+    let ativo = true;
+    (async () => {
+      let query = "";
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === "granted") {
+          const loc = (await Location.getLastKnownPositionAsync({ maxAge: 10 * 60 * 1000 })) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+          if (loc) query = `?lat=${loc.coords.latitude}&lng=${loc.coords.longitude}`;
+        }
+      } catch {}
+      fetch(`${API_BASE}/public/parceiros${query}`)
+        .then(r => r.json())
+        .then(d => { if (ativo && Array.isArray(d)) setDestaques(d.filter((e: EmpresaDestaque) => e.destaque)); })
+        .catch(() => {});
+    })();
+    return () => { ativo = false; };
   }, [empresaId]);
 
   const initials = customer?.nome

@@ -5,15 +5,18 @@ import {
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import DefinirDestino, { useDestino } from "@/components/DefinirDestino";
+import CamadasMapaModal from "@/components/CamadasMapaPro";
 import Financeiro from "@/components/Financeiro";
 import AfiliadoPro from "@/components/AfiliadoPro";
 import FotoPerfilPro from "@/components/FotoPerfilPro";
 import PassageirosPro from "@/components/PassageirosPro";
+import EntregasPro from "@/components/EntregasPro";
 import { fotoUrl } from "@/utils/fotoUrl";
 import * as ImagePicker from "expo-image-picker";
 import QRCode from "react-native-qrcode-svg";
+import ExcluirContaModal from "@/components/ExcluirContaModal";
 import { useProAuth, PRO_COLORS, PRO_LABELS, PRO_ICONS } from "@/context/ProAuthContext";
 import { gerarPixQRCode } from "@/utils/pixQrCode";
 
@@ -387,7 +390,7 @@ function buildPixImgUrl(pixImagem: string, apiBase: string) {
   return `${base}${pixImagem}`;
 }
 
-type TelaMenu = "documentos" | "dados" | "recebimentos" | "pix" | "veiculo" | "indicacao" | "destino" | "financeiro" | "foto" | "passageiros";
+type TelaMenu = "documentos" | "dados" | "recebimentos" | "pix" | "veiculo" | "indicacao" | "destino" | "financeiro" | "foto" | "passageiros" | "entregas";
 
 const TELA_TITULOS: Record<TelaMenu, string> = {
   documentos: "Documentos",
@@ -400,6 +403,7 @@ const TELA_TITULOS: Record<TelaMenu, string> = {
   financeiro: "Financeiro",
   foto: "Foto do perfil",
   passageiros: "Passageiros",
+  entregas: "Configurar solicitações",
 };
 
 function formatBRL(v: number | string | null | undefined) {
@@ -414,9 +418,12 @@ function formatData(iso?: string) {
 }
 
 export default function ProPerfil() {
-  const { proUser, logout, refreshPerfil, updateLocal } = useProAuth();
+  const { proUser, logout, excluirConta, refreshPerfil, updateLocal } = useProAuth();
+  const [excluirVisivel, setExcluirVisivel] = useState(false);
   const [editando, setEditando] = useState(false);
   const [tela, setTela] = useState<TelaMenu | null>(null);
+  const [camadasVisivel, setCamadasVisivel] = useState(false);
+  const params = useLocalSearchParams<{ tela?: string; t?: string }>();
   const { info: destinoInfo, setInfo: setDestinoInfo, carregar: carregarDestino } = useDestino(proUser?.token);
   useFocusEffect(useCallback(() => { carregarDestino(); }, [carregarDestino]));
   const [salvando, setSalvando] = useState(false);
@@ -482,6 +489,14 @@ export default function ProPerfil() {
 
   useEffect(() => { resetForm(); }, [resetForm]);
 
+  // Botão "Configurar solicitações" da tela Início abre direto esta tela.
+  useEffect(() => {
+    if (params.tela !== "entregas" || proUser?.tipo_profissional !== "motorista") return;
+    resetForm();
+    setEditando(false);
+    setTela("entregas");
+  }, [params.tela, params.t]);
+
   const refreshMercadoPago = useCallback(async () => {
     if (!proUser?.token) return;
     try {
@@ -531,7 +546,7 @@ export default function ProPerfil() {
     } catch { Alert.alert("Erro", "Sem conexão."); }
   };
 
-  const salvarRecebimento = async (campo: "aceita_pagamento_direto" | "aceita_pagamento_app", valor: boolean) => {
+  const salvarRecebimento = async (campo: "aceita_pagamento_direto" | "aceita_pagamento_app" | "aceita_dinheiro" | "aceita_pix_direto" | "aceita_cartao_direto", valor: boolean) => {
     if (campo === "aceita_pagamento_app" && valor && !mpConnection.connected) {
       Alert.alert("Conecte o Mercado Pago", "Conecte sua conta Mercado Pago para aceitar pagamentos pelo app.");
       return;
@@ -546,7 +561,14 @@ export default function ProPerfil() {
         Alert.alert("Erro", "Não foi possível salvar.");
         return;
       }
-      updateLocal({ [campo]: valor });
+      const d = await res.json().catch(() => null);
+      updateLocal(d && typeof d.aceita_pagamento_direto === "boolean" ? {
+        aceita_pagamento_direto: d.aceita_pagamento_direto,
+        aceita_pagamento_app: d.aceita_pagamento_app,
+        aceita_dinheiro: d.aceita_dinheiro,
+        aceita_pix_direto: d.aceita_pix_direto,
+        aceita_cartao_direto: d.aceita_cartao_direto,
+      } : { [campo]: valor });
     } catch {
       Alert.alert("Erro", "Sem conexão.");
     }
@@ -716,6 +738,12 @@ export default function ProPerfil() {
       subtitle: proUser.aceita_passageiros === "somente_mulheres" ? "Somente mulheres" : "Todos",
       onPress: () => abrirTela("passageiros"),
     }] : []),
+    { key: "mapa", icon: "🗺️", title: "Mapa", subtitle: "Trânsito e mapa de chamadas", onPress: () => setCamadasVisivel(true) },
+    ...(proUser.tipo_profissional === "motorista" ? [{
+      key: "entregas", icon: "📦", title: "Configurar solicitações",
+      subtitle: proUser.aceita_entregas ? "Corridas e entregas" : "Só corridas",
+      onPress: () => abrirTela("entregas"),
+    }] : []),
     {
       key: "documentos", icon: "📄", title: "Documentos",
       subtitle: docsAlerta ? `⚠️ ${docs.length - docsAprovados} pendente(s)` : `✓ ${docsAprovados} aprovados`,
@@ -810,8 +838,27 @@ export default function ProPerfil() {
         <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
           <Text style={styles.logoutTxt}>Sair da conta</Text>
         </TouchableOpacity>
+        <TouchableOpacity onPress={() => setExcluirVisivel(true)} style={{ alignItems: "center", paddingVertical: 14 }}>
+          <Text style={{ color: "#666", fontSize: 13, textDecorationLine: "underline" }}>Excluir minha conta</Text>
+        </TouchableOpacity>
 
       </ScrollView>
+
+      <ExcluirContaModal
+        visible={excluirVisivel}
+        campo="PIN"
+        onClose={() => setExcluirVisivel(false)}
+        onConfirm={async (pin) => {
+          const r = await excluirConta(pin);
+          if (r.ok) {
+            setExcluirVisivel(false);
+            router.replace("/pro/bem-vindo" as any);
+            await logout();
+            Alert.alert("Conta excluída", "Sua conta foi excluída.");
+          }
+          return r;
+        }}
+      />
 
       {/* Tela de cada item do Menu */}
       <Modal visible={tela !== null} animationType="slide" onRequestClose={fecharTela}>
@@ -909,6 +956,21 @@ export default function ProPerfil() {
               thumbColor={proUser.aceita_pagamento_direto ?? true ? cor : "#888"}
             />
           </View>
+          {(proUser.aceita_pagamento_direto ?? true) && ([
+            ["aceita_dinheiro", "Dinheiro"],
+            ["aceita_pix_direto", "Pix"],
+            ["aceita_cartao_direto", "Cartão (maquininha)"],
+          ] as const).map(([campo, label]) => (
+            <View key={campo} style={[styles.infoRow, { paddingLeft: 16 }]}>
+              <Text style={[styles.infoLabel, { flex: 1 }]}>{label}</Text>
+              <Switch
+                value={proUser[campo] ?? true}
+                onValueChange={v => salvarRecebimento(campo, v)}
+                trackColor={{ false: "#333", true: cor + "99" }}
+                thumbColor={proUser[campo] ?? true ? cor : "#888"}
+              />
+            </View>
+          ))}
           <View style={styles.infoRow}>
             <View style={{ flex: 1, paddingRight: 12 }}>
               <Text style={styles.infoLabel}>Pagamento pelo app</Text>
@@ -1093,6 +1155,9 @@ export default function ProPerfil() {
               {tela === "passageiros" && !!proUser.token && (
                 <PassageirosPro token={proUser.token} valor={proUser.aceita_passageiros} cor={cor} onSalvo={v => updateLocal({ aceita_passageiros: v })} />
               )}
+              {tela === "entregas" && !!proUser.token && (
+                <EntregasPro token={proUser.token} valor={!!proUser.aceita_entregas} categorias={proUser.categorias_habilitadas} cor={cor} onSalvo={v => updateLocal({ aceita_entregas: v })} />
+              )}
               {tela === "destino" && !!proUser.token && (
                 <DefinirDestino token={proUser.token} cor={cor} onChange={setDestinoInfo} />
               )}
@@ -1190,6 +1255,7 @@ export default function ProPerfil() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+      <CamadasMapaModal visivel={camadasVisivel} onFechar={() => setCamadasVisivel(false)} />
     </SafeAreaView>
   );
 }

@@ -1,4 +1,5 @@
-import { productImagePublicUrl } from "../lib/uploadImage";
+import { productImagePublicUrl, apiImagePublicUrl } from "../lib/uploadImage";
+import { registrarPedidoParceiro } from "./payments";
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
@@ -8,6 +9,7 @@ import { broadcastToEmpresa, sendExpoPushToEmpresa } from "./pdv";
 import { dispatchEntregaToEntregadores } from "./motorista-app";
 import { customerIdFromRequest } from "../lib/customerToken";
 import { roadRoute } from "../lib/roadDistance";
+import { carteiraServicosAtiva } from "../lib/viagemMulher";
 import { normalizarTelefone, telefoneNormalizadoSql } from "../lib/telefone";
 import {
   cotarCorreios, normalizarCep, normalizarTabela, ufDoCep, zonaEnvio,
@@ -174,6 +176,7 @@ router.get("/viagens/rotas", async (req, res) => {
         AND vh.vagas_ocupadas < vh.vagas_total
       WHERE vr.ativo = true ${filter}
       GROUP BY vr.id, vr.origem, vr.destino, vr.duracao_minutos, vr.tipo, vr.empresa_id, e.nome, e.cor_primaria
+      HAVING COUNT(vh.id) > 0
       ORDER BY vr.origem, vr.destino
     `);
 
@@ -184,6 +187,65 @@ router.get("/viagens/rotas", async (req, res) => {
       preco_max: Number(r.preco_max ?? 0),
       vagas_disponiveis: Number(r.vagas_disponiveis ?? 0),
     })));
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
+// ── GET /api/public/viagens/proximas?empresa_id=&destino= ─────────────────
+router.get("/viagens/proximas", async (req, res) => {
+  try {
+    const { empresa_id, destino } = req.query;
+    let filter = "";
+    if (empresa_id) filter += ` AND vh.empresa_id = ${Number(empresa_id)}`;
+    if (destino) filter += ` AND LOWER(vr.destino) LIKE LOWER('%${String(destino).replace(/'/g,"''")}%')`;
+    const rows = await db.execute(`
+      SELECT
+        vh.id, vh.rota_id, vh.data_partida, vh.hora_partida, vh.hora_chegada,
+        vh.vagas_total, vh.vagas_ocupadas, vh.preco, vh.veiculo,
+        (vh.vagas_total - vh.vagas_ocupadas) as vagas_livres,
+        vr.origem, vr.destino, vr.duracao_minutos, vr.tipo,
+        e.nome as empresa_nome, e.id as empresa_id
+      FROM viagens_horarios vh
+      INNER JOIN viagens_rotas vr ON vr.id = vh.rota_id AND vr.ativo = true
+      INNER JOIN empresas e ON e.id = vh.empresa_id
+        AND e.ativo = true
+        AND e.modulos_ativos::text LIKE '%passagens%'
+      WHERE vh.ativo = true
+        AND vh.data_partida >= CURRENT_DATE
+        AND vh.vagas_ocupadas < vh.vagas_total ${filter}
+      ORDER BY vh.data_partida, vh.hora_partida
+      LIMIT 10
+    `);
+    return res.json(rows.rows.map((r: any) => ({
+      ...r,
+      preco: Number(r.preco ?? 0),
+      vagas_livres: Number(r.vagas_livres ?? 0),
+      vagas_total: Number(r.vagas_total ?? 0),
+      vagas_ocupadas: Number(r.vagas_ocupadas ?? 0),
+    })));
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: "server_error" });
+  }
+});
+
+// ── GET /api/public/viagens/horarios/:id/assentos ─────────────────────────
+router.get("/viagens/horarios/:id/assentos", async (req, res) => {
+  try {
+    const horarioId = Number(req.params.id);
+    if (!horarioId) return res.status(400).json({ error: "invalid_id" });
+    const h = await db.execute(`SELECT vagas_total FROM viagens_horarios WHERE id = ${horarioId} AND ativo = true`);
+    if (!h.rows[0]) return res.status(404).json({ error: "not_found" });
+    const ocupados = await db.execute(`
+      SELECT DISTINCT TRIM(assento) AS assento FROM viagens_passagens
+      WHERE horario_id = ${horarioId} AND status <> 'cancelado' AND assento IS NOT NULL AND TRIM(assento) <> ''
+    `);
+    return res.json({
+      vagas_total: Number((h.rows[0] as any).vagas_total ?? 0),
+      ocupados: ocupados.rows.map((r: any) => String(r.assento)),
+    });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "server_error" });
@@ -394,6 +456,7 @@ router.post("/ecommerce/pedido", async (req, res) => {
     if (!pedido) return res.status(500).json({ error: "server_error" });
 
     // Mirror order into pedidos_pdv so the partner PDV can see it in real time
+    let pdvPedidoId: number | null = null;
     try {
       const ALLOWED_PAG = ["pix", "dinheiro", "credito", "debito", "vr", "sodexo"];
       const fp = forma_pagamento && ALLOWED_PAG.includes(String(forma_pagamento))
@@ -413,6 +476,8 @@ router.post("/ecommerce/pedido", async (req, res) => {
           observacoes: observacoesEnvio,
         } : {}),
       }).returning();
+      pdvPedidoId = pdvPedido.id;
+      await registrarPedidoParceiro("ecommerce", pdvPedido.id, req);
       const itensSalvos: any[] = [];
       for (const i of itens) {
         const qtd = Number(i.quantidade ?? 1);
@@ -444,6 +509,7 @@ router.post("/ecommerce/pedido", async (req, res) => {
       id: pedido.id,
       status: pedido.status,
       total: Number(total) || 0,
+      pdv_pedido_id: pdvPedidoId,
       ...(envioCorreios ? { frete: envioCorreios.opcao } : {}),
     });
   } catch (err) {
@@ -542,6 +608,7 @@ router.post("/servicos/agendar", async (req, res) => {
     `);
     const agendamento = (row.rows as any[])[0];
     if (!agendamento) return res.status(500).json({ error: "server_error" });
+    await registrarPedidoParceiro("servicos", Number(agendamento.id), req).catch(e => console.error("[servicos/agendar] cliente do pedido", e));
 
     return res.status(201).json({ id: agendamento.id, status: agendamento.status });
   } catch (err) {
@@ -549,6 +616,13 @@ router.post("/servicos/agendar", async (req, res) => {
     return res.status(500).json({ error: "server_error", message: "Erro ao criar agendamento" });
   }
 });
+
+function distanciaKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLng = (lng2 - lng1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 // ── GET /api/public/parceiros ──────────────────────────────────────────────
 // Returns all active partner companies (for mobile customer home)
@@ -561,19 +635,36 @@ router.get("/parceiros", async (req, res) => {
         e.cor_primaria as cor,
         e.modulos_ativos::text as modulos_ativos_text,
         e.destaque,
+        e.foto_destaque,
         e.ecommerce_categoria as categoria,
         COALESCE(
           (SELECT c.nome FROM categorias_pdv c WHERE c.empresa_id = e.id ORDER BY c.ordem LIMIT 1),
           'Parceiro'
         ) as categoria_pdv,
-        COUNT(DISTINCT p.id) as total_produtos
+        COUNT(DISTINCT p.id) as total_produtos,
+        r.lat_loja,
+        r.lng_loja,
+        r.raio_visibilidade_km
       FROM empresas e
       LEFT JOIN produtos_pdv p ON p.empresa_id = e.id AND p.ativo = true
+      LEFT JOIN restaurantes r ON r.empresa_id = e.id
       WHERE e.ativo = true
-      GROUP BY e.id, e.nome, e.cor_primaria, e.destaque, e.ecommerce_categoria
+      GROUP BY e.id, e.nome, e.cor_primaria, e.destaque, e.foto_destaque, e.ecommerce_categoria, r.lat_loja, r.lng_loja, r.raio_visibilidade_km
       ORDER BY e.destaque DESC, e.nome
     `);
-    return res.json((rows.rows as any[]).map((r: any) => {
+    let parceiros = rows.rows as any[];
+    // Com a localização do cliente, mostra só parceiros cuja Área de Visibilidade (PDV → Configurações) cobre o cliente.
+    const userLat = Number(req.query.lat);
+    const userLng = Number(req.query.lng);
+    if (req.query.lat != null && req.query.lng != null && Number.isFinite(userLat) && Number.isFinite(userLng)) {
+      parceiros = parceiros.filter((r: any) => {
+        if (r.lat_loja == null || r.lng_loja == null) return false;
+        const raio = Number(r.raio_visibilidade_km) || 50;
+        if (raio >= 500) return true;
+        return distanciaKm(userLat, userLng, Number(r.lat_loja), Number(r.lng_loja)) <= raio;
+      });
+    }
+    return res.json(parceiros.map((r: any) => {
       let modulos: string[] = [];
       try {
         const raw = r.modulos_ativos_text ? JSON.parse(r.modulos_ativos_text) : [];
@@ -585,6 +676,7 @@ router.get("/parceiros", async (req, res) => {
         cor: r.cor ?? "#22C55E",
         modulos,
         destaque: r.destaque === true,
+        foto: apiImagePublicUrl(r.foto_destaque),
         categoria: r.categoria ?? r.categoria_pdv ?? "Parceiro",
         total_produtos: Number(r.total_produtos ?? 0),
       };
@@ -824,9 +916,12 @@ router.post("/entrega/solicitar", async (req, res) => {
     if (!["direto", "mercado_pago", "wallet"].includes(paymentSource)) {
       return res.status(400).json({ error: "payment_source_invalido", message: "payment_source deve ser direto, mercado_pago ou wallet" });
     }
+    if (paymentSource === "wallet" && !(await carteiraServicosAtiva())) {
+      return res.status(403).json({ error: "wallet_disabled", message: "Pagamento com Carteira está desativado. Escolha outra forma de pagamento." });
+    }
     const customerId = customerIdFromRequest(req);
     if (paymentSource !== "direto" && !customerId) return res.status(401).json({ error: "signed_customer_token_required" });
-    const allowedMethods = new Set(["pix", "dinheiro", "credito", "debito", "wallet"]);
+    const allowedMethods = new Set(["pix", "dinheiro", "maquininha", "credito", "debito", "wallet"]);
     const paymentMethod = paymentSource === "wallet" ? "wallet" : (allowedMethods.has(String(forma_pagamento)) ? String(forma_pagamento) : (paymentSource === "direto" ? "dinheiro" : "pix"));
     const coords = [coleta_lat, coleta_lng, entrega_lat, entrega_lng].map(Number);
     const validCoords = [coleta_lat, coleta_lng, entrega_lat, entrega_lng].every(v => v !== null && v !== undefined && v !== "")

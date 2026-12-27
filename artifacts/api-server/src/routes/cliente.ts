@@ -1,7 +1,9 @@
 import { Router, type IRouter } from "express";
+import { ensurePartnerPaymentSchema, registrarPedidoParceiro } from "./payments";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
 import { ensurePushTables } from "../lib/ensurePushTables";
+import { verifyCustomerToken } from "../lib/customerToken";
 
 const router: IRouter = Router();
 
@@ -26,22 +28,22 @@ function requireCliente(req: any, res: any): number | null {
 router.post("/push-token", async (req, res) => {
   try {
     await ensurePushTables();
-    const { token: authToken, pushToken, modulo } = req.body;
-    if (!pushToken) return res.status(400).json({ error: "bad_request", message: "pushToken obrigatório" });
+    const { token: authToken, pushToken } = req.body;
+    const modulo = typeof req.body.modulo === "string" && req.body.modulo ? req.body.modulo : null;
+    if (typeof pushToken !== "string" || !pushToken) return res.status(400).json({ error: "bad_request", message: "pushToken obrigatório" });
 
     let usuarioId: number | null = null;
-    if (authToken) usuarioId = decodeClienteToken(authToken);
+    if (typeof authToken === "string" && authToken) usuarioId = verifyCustomerToken(authToken);
 
     await db.execute(sql`
       INSERT INTO push_tokens (usuario_id, token, plataforma, modulos, ativo, atualizado_em)
-      VALUES (${usuarioId}, ${pushToken}, 'expo', ${modulo ? sql`ARRAY[${modulo}]::text[]` : sql`'{}'::text[]`}, true, NOW())
+      VALUES (${usuarioId}, ${pushToken}, 'expo', ${modulo ? sql`ARRAY[${modulo}::text]` : sql`'{}'::text[]`}, true, NOW())
       ON CONFLICT (token) DO UPDATE SET
         usuario_id = COALESCE(EXCLUDED.usuario_id, push_tokens.usuario_id),
-        modulos = CASE
-          WHEN ${modulo} IS NOT NULL AND NOT (push_tokens.modulos @> ARRAY[${modulo}]::text[])
-          THEN array_append(push_tokens.modulos, ${modulo})
-          ELSE push_tokens.modulos
-        END,
+        modulos = ${modulo ? sql`CASE
+          WHEN COALESCE(push_tokens.modulos, '{}'::text[]) @> ARRAY[${modulo}::text] THEN push_tokens.modulos
+          ELSE array_append(COALESCE(push_tokens.modulos, '{}'::text[]), ${modulo}::text)
+        END` : sql`push_tokens.modulos`},
         ativo = true,
         atualizado_em = NOW()
     `);
@@ -118,6 +120,20 @@ router.post("/passagens", async (req, res) => {
       return res.status(400).json({ error: "Sem vagas disponíveis neste horário" });
     }
 
+    const assentoNum = Number(String(assento).trim());
+    if (!Number.isInteger(assentoNum) || assentoNum < 1 || assentoNum > Number(horario.vagas_total)) {
+      return res.status(400).json({ error: `Escolha um assento entre 1 e ${Number(horario.vagas_total)}` });
+    }
+    const assentoOcupado = await db.execute(`
+      SELECT 1 FROM viagens_passagens
+      WHERE horario_id = ${Number(horario_id)} AND status <> 'cancelado'
+        AND NULLIF(LTRIM(TRIM(assento), '0'), '') = '${assentoNum}'
+      LIMIT 1
+    `);
+    if (assentoOcupado.rows[0]) {
+      return res.status(409).json({ error: `O assento ${assentoNum} já foi vendido. Escolha outro.` });
+    }
+
     const empresaId = horario.empresa_id;
 
     // Find or create viagens_cliente record
@@ -146,7 +162,7 @@ router.post("/passagens", async (req, res) => {
       }
     }
 
-    const assentoSafe = String(assento).replace(/'/g, "''");
+    const assentoSafe = String(assentoNum);
     const fpSafe = String(forma_pagamento).replace(/'/g, "''");
 
     // Insert passagem
@@ -160,6 +176,7 @@ router.post("/passagens", async (req, res) => {
     `);
 
     const passagemId = (inserted.rows[0] as any)?.id;
+    await registrarPedidoParceiro("passagens", Number(passagemId), req).catch(e => console.error("[cliente/passagens] pagamento pelo app", e));
 
     // Update vagas_ocupadas
     await db.execute(`
@@ -194,13 +211,13 @@ router.post("/passagens", async (req, res) => {
       const receitaRow = await db.execute(`
         SELECT
           COALESCE((SELECT SUM(total) FROM pedidos_pdv
-            WHERE empresa_id = ${empresaId} AND status = 'entregue'
+            WHERE empresa_id = ${empresaId} AND status = 'entregue' AND COALESCE(pagamento_status, '') <> 'pago'
             AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'), 0)
           + COALESCE((SELECT SUM(valor_frete) FROM encomendas
             WHERE empresa_id = ${empresaId} AND status = 'entregue'
             AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'), 0)
           + COALESCE((SELECT SUM(valor) FROM viagens_passagens
-            WHERE empresa_id = ${empresaId} AND status = 'confirmado'
+            WHERE empresa_id = ${empresaId} AND status = 'confirmado' AND COALESCE(pagamento_status, '') <> 'pago'
             AND vendido_em >= '${semanaInicio}' AND vendido_em <= '${semanaFim} 23:59:59'), 0)
           AS receita
       `);
@@ -236,14 +253,19 @@ router.put("/passagens/:id/cancelar", async (req, res) => {
   if (!usuarioId) return;
   try {
     const passagemId = Number(req.params.id);
+    await ensurePartnerPaymentSchema();
 
     const rows = await db.execute(`
-      SELECT id, status, horario_id FROM viagens_passagens
+      SELECT id, status, horario_id, pagamento_status FROM viagens_passagens
       WHERE id = ${passagemId} AND usuario_id = ${usuarioId}
     `);
     const passagem = rows.rows[0] as any;
     if (!passagem) return res.status(404).json({ error: "Passagem não encontrada" });
     if (passagem.status === "cancelado") return res.status(400).json({ error: "Passagem já cancelada" });
+    // Paga pelo app: cancelar aqui não devolve o dinheiro, então o estorno é feito pela empresa.
+    if (passagem.pagamento_status === "pago" || passagem.pagamento_status === "pendente") {
+      return res.status(409).json({ error: "Passagem paga pelo app. Para cancelar e receber o estorno, fale com a empresa." });
+    }
 
     await db.execute(`
       UPDATE viagens_passagens SET status = 'cancelado' WHERE id = ${passagemId}
@@ -276,13 +298,13 @@ router.put("/passagens/:id/cancelar", async (req, res) => {
         const receitaRow = await db.execute(`
           SELECT
             COALESCE((SELECT SUM(total) FROM pedidos_pdv
-              WHERE empresa_id = ${empresaId} AND status = 'entregue'
+              WHERE empresa_id = ${empresaId} AND status = 'entregue' AND COALESCE(pagamento_status, '') <> 'pago'
               AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'), 0)
             + COALESCE((SELECT SUM(valor_frete) FROM encomendas
               WHERE empresa_id = ${empresaId} AND status = 'entregue'
               AND criado_em >= '${semanaInicio}' AND criado_em <= '${semanaFim} 23:59:59'), 0)
             + COALESCE((SELECT SUM(valor) FROM viagens_passagens
-              WHERE empresa_id = ${empresaId} AND status = 'confirmado'
+              WHERE empresa_id = ${empresaId} AND status = 'confirmado' AND COALESCE(pagamento_status, '') <> 'pago'
               AND vendido_em >= '${semanaInicio}' AND vendido_em <= '${semanaFim} 23:59:59'), 0)
             AS receita
         `);
@@ -523,12 +545,10 @@ router.post("/afiliados/usar-codigo", async (req, res) => {
     const { codigo, nome_indicado } = req.body;
     if (!codigo) return res.status(400).json({ error: "Código inválido" });
 
-    const afiliadoRows = (await db.execute(sql`
-      SELECT * FROM afiliados WHERE UPPER(codigo) = UPPER(${codigo}) AND status = 'ativo'
-    `)).rows as any[];
-
-    if (!afiliadoRows.length) return res.status(404).json({ error: "Código não encontrado" });
-    const afiliado = afiliadoRows[0] as any;
+    const { resolveAfiliadoByCode } = await import("../lib/comissaoAfiliado");
+    const resolvido = await resolveAfiliadoByCode(String(codigo));
+    if (!resolvido) return res.status(404).json({ error: "Código não encontrado" });
+    const afiliado = { id: resolvido.afiliadoId };
 
     const bonus = 10.00;
     await db.execute(sql`
