@@ -69,6 +69,18 @@ router.get("/categorias", async (_req, res) => {
 
 // Tarifa mínima cobre os primeiros KM_FRANQUIA km; cada km além disso soma taxa_por_km.
 const KM_FRANQUIA = 2.5;
+// Só motoristas até a "Dist. chamada (km)" da categoria recebem a corrida e entram no preço da aproximação.
+function raioChamadaKm(tariff: { dist_chamada_km?: unknown }): number {
+  const km = Number(tariff.dist_chamada_km);
+  return Number.isFinite(km) && km > 0 ? km : 5;
+}
+function distanciaOrigemSql(lat: number, lng: number): string {
+  return `(6371 * acos(LEAST(1.0,
+    cos(radians(${lat})) * cos(radians(ma.lat)) *
+    cos(radians(ma.lng) - radians(${lng})) +
+    sin(radians(${lat})) * sin(radians(ma.lat))
+  )))`;
+}
 function precoCorrida(tariff: { taxa_minima: unknown; taxa_por_km: unknown }, km: number): number {
   return Number(tariff.taxa_minima) + Math.max(0, km - KM_FRANQUIA) * Number(tariff.taxa_por_km);
 }
@@ -87,7 +99,7 @@ router.post("/estimativa", async (req, res) => {
       && Math.abs(coords[1]) <= 180 && Math.abs(coords[3]) <= 180;
     const categoria = String(categoria_nome || "");
     if (!validCoords || !categoria) return res.status(422).json({ error: "authoritative_quote_unavailable" });
-    const tariffRows = await db.execute(sql`SELECT taxa_minima, taxa_por_km FROM categorias_corrida WHERE nome = ${categoria} AND ativo = true LIMIT 1`);
+    const tariffRows = await db.execute(sql`SELECT taxa_minima, taxa_por_km, dist_chamada_km FROM categorias_corrida WHERE nome = ${categoria} AND ativo = true LIMIT 1`);
     const tariff = tariffRows.rows[0] as any;
     if (!tariff) return res.status(422).json({ error: "authoritative_quote_unavailable" });
     const rawSource = payment_source === "carteira" ? "wallet" : String(payment_source || "direto");
@@ -110,6 +122,7 @@ router.post("/estimativa", async (req, res) => {
       WHERE ma.online = true AND ma.lat IS NOT NULL AND ma.lng IS NOT NULL
         AND ma.ultimo_ping > NOW() - INTERVAL '3 minutes'
         AND ma.status = 'aprovado'
+        AND ${distanciaOrigemSql(coords[0], coords[1])} <= ${raioChamadaKm(tariff)}
         AND (
           ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true AND ${aceitaFormaDiretaSql(formaLiteral(forma_pagamento), "ma")})
           OR ('${paymentSource}' IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true)
@@ -181,7 +194,7 @@ router.post("/solicitar", async (req, res) => {
     }
     const requestedCategory = String(categoria_nome || tipo_veiculo || "");
     const tariffRows = requestedCategory
-      ? await db.execute(sql`SELECT nome, taxa_minima, taxa_por_km FROM categorias_corrida WHERE nome = ${requestedCategory} AND ativo = true LIMIT 1`)
+      ? await db.execute(sql`SELECT nome, taxa_minima, taxa_por_km, dist_chamada_km FROM categorias_corrida WHERE nome = ${requestedCategory} AND ativo = true LIMIT 1`)
       : { rows: [] };
     const tariff = tariffRows.rows[0] as any;
     if (!quotedKm || !tariff) {
@@ -214,6 +227,7 @@ router.post("/solicitar", async (req, res) => {
           AND ma.lat IS NOT NULL AND ma.lng IS NOT NULL
           AND ma.ultimo_ping > NOW() - INTERVAL '3 minutes'
           AND ma.status = 'aprovado'
+          AND ${distanciaOrigemSql(coords[0], coords[1])} <= ${raioChamadaKm(tariff)}
           AND (
             ('${paymentSource}' = 'direto' AND ma.aceita_pagamento_direto = true AND ${filtroForma})
             OR ('${paymentSource}' IN ('mercado_pago', 'wallet') AND ma.aceita_pagamento_app = true)
