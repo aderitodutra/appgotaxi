@@ -204,10 +204,20 @@ router.patch("/empresas/:id", requireAdmin, async (req, res) => {
     if (!id) return res.status(400).json({ error: "invalid_id" });
 
     const { ativo, plano, nome, corPrimaria } = req.body;
+    let { taxaApp, modulosAtivos } = req.body;
     // Taxa e módulos da empresa só o Super Admin altera.
-    const superAdmin = (req as any).adminUser?.papel === "admin";
-    const taxaApp = superAdmin ? req.body.taxaApp : undefined;
-    const modulosAtivos = superAdmin ? req.body.modulosAtivos : undefined;
+    if ((req as any).adminUser?.papel !== "admin" && (taxaApp !== undefined || modulosAtivos !== undefined)) {
+      const [atual] = (await db.execute(sql`SELECT taxa_app, modulos_ativos FROM empresas WHERE id = ${id} LIMIT 1`)).rows as any[];
+      if (!atual) return res.status(404).json({ error: "not_found" });
+      const lista = (v: unknown) => JSON.stringify(Array.from(new Set((Array.isArray(v) ? v : []).map(String))).sort());
+      const mudouTaxa = taxaApp !== undefined && Number(taxaApp) !== Number(atual.taxa_app ?? 3);
+      const mudouModulos = modulosAtivos !== undefined && lista(modulosAtivos) !== lista(atual.modulos_ativos);
+      if (mudouTaxa || mudouModulos) {
+        return res.status(403).json({ error: "sem_permissao", message: "Só o Super Admin pode alterar a taxa e os módulos do parceiro." });
+      }
+      taxaApp = undefined;
+      modulosAtivos = undefined;
+    }
     const sets: string[] = [];
     const ALLOWED_MODULOS = ["food", "ecommerce", "motorista", "servicos", "entrega", "passagens", "tur"];
 
