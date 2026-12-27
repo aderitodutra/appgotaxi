@@ -27,6 +27,7 @@ const REGRAS: Regra[] = [
   { re: /^\/admin\/(stats|dashboard)(\/|$)/, areas: ["dashboard"] },
   { re: /^\/admin\/usuarios(\/|$)/, areas: ["usuarios"] },
   { re: /^\/admin\/empresas\/[^/]+\/modulos$/ },
+  { re: /^\/admin\/empresas\/[^/]+$/, metodo: "DELETE" },
   { re: /^\/admin\/empresas(\/|$)/, areas: ["parceiros"], leitura: ["usuarios", "motoristas", "servicos"] },
   { re: /^\/empresas(\/|$)/, areas: ["parceiros"] },
   { re: /^\/admin\/destaques(\/|$)/, areas: ["parceiros"] },
