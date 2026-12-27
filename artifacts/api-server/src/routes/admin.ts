@@ -11,11 +11,25 @@ import { upsertRepasseSemana } from "./motorista-app";
 import path from "path";
 import fs from "fs/promises";
 import { requireAdmin, signAdminToken, isAllowedAdminEmail, loginLockedMinutes, registerLoginFailure, clearLoginFailures } from "../lib/adminAuth";
+import { ensureFuncionarioSchema, sanitizarPermissoes } from "../lib/adminPermissoes";
 
 const router: IRouter = Router();
 
 // ── Auth middleware ────────────────────────────────────────────────────────────
 
+
+// Funcionário não pode mexer em contas do Super Admin ou de outros funcionários.
+async function bloqueiaContaAdmin(req: any, res: any, id: number): Promise<boolean> {
+  if (req.adminUser?.papel === "admin") return false;
+  const [alvo] = (await db.execute(sql`SELECT papel FROM usuarios WHERE id = ${id} LIMIT 1`)).rows as any[];
+  const papelNovo = req.body?.papel;
+  const protegido = (p: unknown) => p === "admin" || p === "funcionario";
+  if (protegido(alvo?.papel) || (papelNovo !== undefined && protegido(String(papelNovo)))) {
+    res.status(403).json({ error: "sem_permissao", message: "Só o Super Admin pode alterar contas do Admin." });
+    return true;
+  }
+  return false;
+}
 
 // ── POST /api/admin/login ─────────────────────────────────────────────────────
 router.post("/login", async (req, res) => {
@@ -33,7 +47,8 @@ router.post("/login", async (req, res) => {
       console.warn(`[admin-login] falha email=${email} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
       return res.status(401).json({ error: "invalid_credentials" });
     }
-    if (user.papel !== "admin" || (user as any).ativo === false || !isAllowedAdminEmail(user.email)) {
+    const ehSuperAdmin = user.papel === "admin" && isAllowedAdminEmail(user.email);
+    if ((!ehSuperAdmin && user.papel !== "funcionario") || (user as any).ativo === false) {
       registerLoginFailure(req, email);
       console.warn(`[admin-login] bloqueado (nao e super admin) email=${email} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
       return res.status(403).json({ error: "not_admin" });
@@ -41,7 +56,18 @@ router.post("/login", async (req, res) => {
     clearLoginFailures(req, email);
     console.log(`[admin-login] ok id=${user.id} ip=${req.headers["x-forwarded-for"] || req.socket.remoteAddress}`);
     const token = signAdminToken(user);
-    return res.json({ token, user: { id: user.id, nome: user.nome, email: user.email, papel: user.papel } });
+    if (user.papel !== "funcionario") {
+      return res.json({ token, user: { id: user.id, nome: user.nome, email: user.email, papel: user.papel } });
+    }
+    await ensureFuncionarioSchema();
+    const [f] = (await db.execute(sql`SELECT admin_cargo, admin_permissoes FROM usuarios WHERE id = ${user.id}`)).rows as any[];
+    return res.json({
+      token,
+      user: {
+        id: user.id, nome: user.nome, email: user.email, papel: user.papel,
+        cargo: f?.admin_cargo || null, permissoes: sanitizarPermissoes(f?.admin_permissoes),
+      },
+    });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "server_error" });
@@ -100,6 +126,7 @@ router.patch("/alterar-senha", requireAdmin, async (req, res) => {
 router.patch("/usuarios/:id/alterar-senha", requireAdmin, async (req, res) => {
   try {
     const usuarioId = Number(req.params.id);
+    if (await bloqueiaContaAdmin(req, res, usuarioId)) return;
     const { novaSenha } = req.body;
     if (!novaSenha) return res.status(400).json({ error: "bad_request", message: "novaSenha é obrigatório" });
     if (novaSenha.length < 6) return res.status(400).json({ error: "bad_request", message: "A senha deve ter pelo menos 6 caracteres" });
@@ -328,6 +355,7 @@ router.delete("/usuarios/:id", requireAdmin, async (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "id inválido" });
+    if (await bloqueiaContaAdmin(req, res, id)) return;
     // Limpa vínculos do programa de afiliados (FK)
     await db.execute(`DELETE FROM afiliado_resgates WHERE afiliado_id IN (SELECT id FROM afiliados WHERE usuario_id = ${id})`);
     await db.execute(`DELETE FROM afiliado_comissoes WHERE afiliado_id IN (SELECT id FROM afiliados WHERE usuario_id = ${id})`);
@@ -349,6 +377,7 @@ router.patch("/usuarios/:id", requireAdmin, async (req, res) => {
   try {
     const id = Number(req.params.id);
     if (!id) return res.status(400).json({ error: "invalid_id" });
+    if (await bloqueiaContaAdmin(req, res, id)) return;
 
     const { papel, ativo, empresa_id, email, nome, genero } = req.body;
     const sets: string[] = [];

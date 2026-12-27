@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
+import { podeAcessar, ehSuperAdmin } from "@/lib/permissoes";
 
 const IconDashboard = () => <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>;
 const IconEmpresas = () => <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>;
@@ -119,12 +120,16 @@ function getPageLabel(location: string): string {
   if (location.startsWith("/caronas-config")) return "Viagens Compartilhadas";
   if (location.startsWith("/configuracoes-sistema")) return "Financeiro — Mercado Pago";
   if (location.startsWith("/configuracoes")) return "Configurações";
+  if (location.startsWith("/funcionarios")) return "Funcionários";
   return "Admin";
 }
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
   const [location] = useLocation();
+  const pode = (path: string) => podeAcessar(user, path);
+  const superAdmin = ehSuperAdmin(user);
+  const algum = (...paths: string[]) => paths.some(pode);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const alimentosSectionActive = location.startsWith("/alimentos") || location.startsWith("/pedidos") || location.startsWith("/food-delivery") || location.startsWith("/subcategorias-alimentacao");
@@ -167,14 +172,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <div className="flex items-center gap-3 px-4 h-16 border-b border-sidebar-border shrink-0">
           <div className="flex-1 min-w-0">
             <img src="/logo.png" alt="Go Taxi" className="h-8 object-contain object-left" />
-            <p className="text-[10px] text-primary font-semibold uppercase tracking-wider mt-0.5">Super Admin</p>
+            <p className="text-[10px] text-primary font-semibold uppercase tracking-wider mt-0.5">{superAdmin ? "Super Admin" : (user?.cargo || "Funcionário")}</p>
           </div>
         </div>
 
         {/* Nav */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5">
           {/* Top items: Dashboard + Usuários */}
-          {NAV_TOP.map(item => {
+          {NAV_TOP.filter(item => pode(item.path)).map(item => {
             const active = item.path === "/" ? location === "/" : location.startsWith(item.path);
             return (
               <Link key={item.path} href={item.path}>
@@ -190,9 +195,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           })}
 
           {/* ── Clientes ────────────────────── */}
+          {algum("/usuarios") && (
           <div className="pt-3 pb-1">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest px-3 mb-2">Clientes</p>
           </div>
+          )}
+          {pode("/usuarios") && (
           <Link href="/usuarios">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -202,11 +210,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Usuários
             </a>
           </Link>
+          )}
 
           {/* ── Parceiros ────────────────────── */}
+          {algum("/empresas", "/empresas-corporativas", "/alimentos", "/motoristas", "/entregadores", "/delivery", "/ecommerce", "/tur-viagens", "/servicos") && (
           <div className="pt-3 pb-1">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest px-3 mb-2">Parceiros</p>
           </div>
+          )}
+          {pode("/empresas") && (
           <Link href="/empresas">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -216,6 +228,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Parceiros
             </a>
           </Link>
+          )}
+          {pode("/empresas-corporativas") && (
           <Link href="/empresas-corporativas">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -225,8 +239,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               E. Corporativas
             </a>
           </Link>
+          )}
 
           {/* Alimentos com submenu */}
+          {pode("/alimentos") && (
           <div>
             <div className="flex items-center">
               <Link href="/alimentos" className="flex-1">
@@ -250,7 +266,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </div>
             {alimentosOpen && (
               <div className="ml-3 mt-0.5 border-l-2 border-sidebar-border pl-3 space-y-0.5">
-                {ALIMENTOS_SUBMENU.map(sub => {
+                {ALIMENTOS_SUBMENU.filter(sub => pode(sub.path)).map(sub => {
                   const active = location.startsWith(sub.path);
                   return (
                     <Link key={sub.path} href={sub.path}>
@@ -267,8 +283,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               </div>
             )}
           </div>
+          )}
 
           {/* Motoristas com submenu */}
+          {pode("/motoristas") && (
           <div>
             <div className="flex items-center">
               <Link href="/motoristas" className="flex-1">
@@ -294,7 +312,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             {/* Submenu */}
             {motoristaOpen && (
               <div className="ml-3 mt-0.5 border-l-2 border-sidebar-border pl-3 space-y-0.5">
-                {MOTORISTAS_SUBMENU.map(sub => {
+                {MOTORISTAS_SUBMENU.filter(sub => pode(sub.path)).map(sub => {
                   const active = location.startsWith(sub.path);
                   return (
                     <Link key={sub.path} href={sub.path}>
@@ -311,8 +329,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               </div>
             )}
           </div>
+          )}
 
           {/* Entregas com submenu */}
+          {pode("/entregadores") && (
           <div>
             <div className="flex items-center">
               <Link href="/entregadores" className="flex-1">
@@ -338,7 +358,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             {/* Submenu Entregadores */}
             {entregadoresOpen && (
               <div className="ml-3 mt-0.5 border-l-2 border-sidebar-border pl-3 space-y-0.5">
-                {ENTREGADORES_SUBMENU.map(sub => {
+                {ENTREGADORES_SUBMENU.filter(sub => pode(sub.path)).map(sub => {
                   const active = location.startsWith(sub.path);
                   return (
                     <Link key={sub.path} href={sub.path}>
@@ -355,8 +375,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               </div>
             )}
           </div>
+          )}
 
           {/* Boy Delivery com submenu */}
+          {pode("/delivery") && (
           <div>
             <div className="flex items-center">
               <Link href="/delivery" className="flex-1">
@@ -381,7 +403,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
             {deliveryOpen && (
               <div className="ml-3 mt-0.5 border-l-2 border-sidebar-border pl-3 space-y-0.5">
-                {DELIVERY_SUBMENU.map(sub => {
+                {DELIVERY_SUBMENU.filter(sub => pode(sub.path)).map(sub => {
                   const active = location.startsWith(sub.path);
                   return (
                     <Link key={sub.path} href={sub.path}>
@@ -398,8 +420,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               </div>
             )}
           </div>
+          )}
 
           {/* E-commerce com submenu */}
+          {pode("/ecommerce") && (
           <div>
             <div className="flex items-center">
               <Link href="/ecommerce" className="flex-1">
@@ -425,7 +449,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             {/* Submenu E-commerce */}
             {ecommerceOpen && (
               <div className="ml-3 mt-0.5 border-l-2 border-sidebar-border pl-3 space-y-0.5">
-                {ECOMMERCE_SUBMENU.map(sub => {
+                {ECOMMERCE_SUBMENU.filter(sub => pode(sub.path)).map(sub => {
                   const active = location.startsWith(sub.path);
                   return (
                     <Link key={sub.path} href={sub.path}>
@@ -442,8 +466,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               </div>
             )}
           </div>
+          )}
 
           {/* Tur Viagens com submenu */}
+          {pode("/tur-viagens") && (
           <div>
             <div className="flex items-center">
               <Link href="/tur-viagens" className="flex-1">
@@ -469,7 +495,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             {/* Submenu Tur Viagens */}
             {turOpen && (
               <div className="ml-3 mt-0.5 border-l-2 border-sidebar-border pl-3 space-y-0.5">
-                {TUR_SUBMENU.map(sub => {
+                {TUR_SUBMENU.filter(sub => pode(sub.path)).map(sub => {
                   const active = location.startsWith(sub.path);
                   return (
                     <Link key={sub.path} href={sub.path}>
@@ -486,8 +512,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               </div>
             )}
           </div>
+          )}
 
           {/* Serviços */}
+          {pode("/servicos") && (
           <Link href="/servicos">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -497,12 +525,16 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Serviços
             </a>
           </Link>
+          )}
 
           {/* ── Financeiro ────────────────────── */}
+          {algum("/repasses-pagar", "/afiliados-admin", "/sos") && (
           <div className="pt-3 pb-1">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest px-3 mb-2">Financeiro</p>
           </div>
+          )}
           {/* Repasses a pagar */}
+          {pode("/repasses-pagar") && (
           <Link href="/repasses-pagar">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -512,6 +544,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Repasses a pagar
             </a>
           </Link>
+          )}
+          {pode("/repasses") && (
           <Link href="/repasses">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -521,6 +555,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Repasses a receber
             </a>
           </Link>
+          )}
+          {pode("/configuracoes-sistema") && (
           <Link href="/configuracoes-sistema?tab=mercadopago">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -530,6 +566,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Mercado Pago
             </a>
           </Link>
+          )}
+          {pode("/afiliados-admin") && (
           <Link href="/afiliados-admin">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -541,7 +579,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Afiliados
             </a>
           </Link>
+          )}
 
+          {pode("/sos") && (
           <Link href="/sos">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -553,12 +593,16 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               SOS GoTaxi
             </a>
           </Link>
+          )}
 
           {/* ── Sistema ────────────────────── */}
+          {algum("/configuracoes-sistema", "/push", "/tracking") && (
           <div className="pt-3 pb-1">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest px-3 mb-2">Sistema</p>
           </div>
+          )}
 
+          {pode("/configuracoes-sistema") && (
           <Link href="/configuracoes-sistema">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -570,7 +614,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Regras do App
             </a>
           </Link>
+          )}
 
+          {pode("/caronas-config") && (
           <Link href="/caronas-config">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -582,8 +628,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               V. Compartilhadas
             </a>
           </Link>
+          )}
 
           {/* Vídeos de treinamento (Hub de Afiliados) */}
+          {pode("/videos") && (
           <Link href="/videos">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -593,8 +641,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Vídeos
             </a>
           </Link>
+          )}
 
           {/* Push Notifications */}
+          {pode("/push") && (
           <Link href="/push">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -604,8 +654,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Push Notifications
             </a>
           </Link>
+          )}
 
           {/* Tracking */}
+          {pode("/tracking") && (
           <Link href="/tracking">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -617,11 +669,26 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Tracking
             </a>
           </Link>
+          )}
+          {superAdmin && (
+          <Link href="/funcionarios">
+            <a onClick={closeSidebar}
+              className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                location.startsWith("/funcionarios") ? "bg-primary/15 text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
+              }`}>
+              <span className={location.startsWith("/funcionarios") ? "text-primary" : "text-muted-foreground"}><IconUsuarios /></span>
+              Funcionários
+            </a>
+          </Link>
+          )}
 
           {/* Suporte */}
+          {algum("/suporte", "/destaques") && (
           <div className="pt-3 pb-1">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest px-3 mb-2">Suporte</p>
           </div>
+          )}
+          {pode("/suporte") && (
           <Link href="/suporte">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -633,8 +700,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Tickets de Suporte
             </a>
           </Link>
+          )}
 
           {/* Destaques */}
+          {pode("/destaques") && (
           <Link href="/destaques">
             <a onClick={closeSidebar}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
@@ -648,9 +717,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               Destaques no App
             </a>
           </Link>
+          )}
 
           {/* Bottom items */}
-          {NAV_BOTTOM.map(item => {
+          {NAV_BOTTOM.filter(item => pode(item.path)).map(item => {
             const active = location.startsWith(item.path);
             return (
               <Link key={item.path} href={item.path}>
@@ -674,7 +744,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-sidebar-foreground truncate">{user?.nome}</p>
-              <p className="text-xs text-muted-foreground">Super Admin</p>
+              <p className="text-xs text-muted-foreground">{superAdmin ? "Super Admin" : (user?.cargo || "Funcionário")}</p>
             </div>
             <button onClick={logout} className="text-muted-foreground hover:text-destructive transition-colors" title="Sair">
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
