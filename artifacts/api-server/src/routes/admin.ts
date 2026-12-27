@@ -203,7 +203,11 @@ router.patch("/empresas/:id", requireAdmin, async (req, res) => {
     const id = Number(req.params.id);
     if (!id) return res.status(400).json({ error: "invalid_id" });
 
-    const { ativo, plano, nome, taxaApp, corPrimaria, modulosAtivos } = req.body;
+    const { ativo, plano, nome, corPrimaria } = req.body;
+    // Taxa e módulos da empresa só o Super Admin altera.
+    const superAdmin = (req as any).adminUser?.papel === "admin";
+    const taxaApp = superAdmin ? req.body.taxaApp : undefined;
+    const modulosAtivos = superAdmin ? req.body.modulosAtivos : undefined;
     const sets: string[] = [];
     const ALLOWED_MODULOS = ["food", "ecommerce", "motorista", "servicos", "entrega", "passagens", "tur"];
 
