@@ -89,16 +89,18 @@ async function receitaDoDia(dia: string): Promise<{ valor: number; detalhe: Reco
   return { valor: Math.round(mods.reduce((t, m) => t + m.liquido, 0) * 100) / 100, detalhe };
 }
 
-// Dias fechados ficam gravados; o dia de hoje é sempre recalculado.
+// Dias antigos ficam gravados; os últimos 7 dias são recalculados, porque uma venda
+// criada num dia pode ser concluída ou ter o pagamento aprovado depois.
 async function receitaMes(mes: string): Promise<{ dia: string; valor: number; detalhe: Record<string, number> }[]> {
   const { inicio, fim } = limitesMes(mes);
   const hoje = hojeBr();
+  const recalcularDesde = maisDias(hoje, -7);
   if (inicio > hoje) return [];
   const salvos = new Map<string, any>();
   for (const r of (await db.execute(sql`SELECT to_char(dia, 'YYYY-MM-DD') AS dia, valor, detalhe FROM fin_receita_dia WHERE dia >= ${inicio}::date AND dia < ${fim}::date`)).rows as any[]) salvos.set(r.dia, r);
   const out: { dia: string; valor: number; detalhe: Record<string, number> }[] = [];
   for (let d = inicio; d < fim && d <= hoje; d = maisDias(d, 1)) {
-    if (d < hoje && salvos.has(d)) { const s = salvos.get(d); out.push({ dia: d, valor: num(s.valor), detalhe: s.detalhe || {} }); continue; }
+    if (d < recalcularDesde && salvos.has(d)) { const s = salvos.get(d); out.push({ dia: d, valor: num(s.valor), detalhe: s.detalhe || {} }); continue; }
     const r = await receitaDoDia(d);
     if (d < hoje) {
       await db.execute(sql`INSERT INTO fin_receita_dia (dia, valor, detalhe) VALUES (${d}::date, ${r.valor}, ${JSON.stringify(r.detalhe)}::jsonb)
