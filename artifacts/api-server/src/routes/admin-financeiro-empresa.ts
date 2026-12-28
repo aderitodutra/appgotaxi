@@ -65,10 +65,10 @@ router.use(async (_req, res, next) => {
 
 const quem = (req: any) => String(req.adminUser?.email || req.adminUser?.nome || "admin");
 const num = (v: unknown) => Number(v) || 0;
-// Aceita 2500, 2500.5, 2500,50 e 2.500,00.
+// Aceita 2500, 2500.5, 2500,50, 2.500 e 2.500,00.
 const centavos = (v: unknown) => {
   let t = String(v ?? "").trim().replace(/\s|R\$/g, "");
-  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  if (t.includes(",") || /^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "").replace(",", ".");
   return Math.round(num(t) * 100) / 100;
 };
 const dataOk = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v));
