@@ -42,7 +42,7 @@ export default function MigrarIndicacao({ tipo, id, nome, indicadoPor, onMigrado
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <span className="px-2.5 py-1 rounded-md border border-border bg-background text-foreground/80" title="Código de quem indicou">
-        Ref: {indicadoPor || "sem indicação"}
+        {indicadoPor ? `Indicado por ${indicadoPor}` : "Ref: sem indicação"}
       </span>
       {!indicadoPor && (
         <>
