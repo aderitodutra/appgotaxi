@@ -1963,14 +1963,22 @@ router.post("/viagens/passagens", async (req, res) => {
     const FP_OK = new Set(["pix","dinheiro","credito","debito","cartao"]);
     const statusSafe = STATUS_OK.has(String(status)) ? String(status) : "confirmado";
     const fpSafe = FP_OK.has(String(forma_pagamento)) ? String(forma_pagamento) : "pix";
-    const assentoVal = assento ? `'${String(assento).trim().replace(/'/g,"''")}'` : "NULL";
+    let assentoVal = "NULL";
     if (assento) {
+      const h = await db.execute(`SELECT vagas_total FROM viagens_horarios WHERE id = ${Number(horario_id)} AND empresa_id = ${empresaId}`);
+      const total = Number((h.rows[0] as any)?.vagas_total ?? 0);
+      const assentoNum = Number(String(assento).trim());
+      if (!Number.isInteger(assentoNum) || assentoNum < 1 || assentoNum > total) {
+        return res.status(400).json({ error: `Escolha um assento entre 1 e ${total}` });
+      }
       const ocupado = await db.execute(`
         SELECT 1 FROM viagens_passagens
-        WHERE horario_id = ${Number(horario_id)} AND empresa_id = ${empresaId} AND status <> 'cancelado' AND TRIM(assento) = ${assentoVal}
+        WHERE horario_id = ${Number(horario_id)} AND empresa_id = ${empresaId} AND status <> 'cancelado'
+          AND NULLIF(LTRIM(TRIM(assento), '0'), '') = '${assentoNum}'
         LIMIT 1
       `);
-      if (ocupado.rows[0]) return res.status(409).json({ error: `O assento ${String(assento).trim()} já foi vendido. Escolha outro.` });
+      if (ocupado.rows[0]) return res.status(409).json({ error: `O assento ${assentoNum} já foi vendido. Escolha outro.` });
+      assentoVal = `'${assentoNum}'`;
     }
     const clienteVal = cliente_id ? Number(cliente_id) : "NULL";
     const obsVal = observacoes ? `'${String(observacoes).replace(/'/g,"''")}'` : "NULL";
