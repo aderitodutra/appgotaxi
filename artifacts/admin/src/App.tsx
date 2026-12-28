@@ -47,6 +47,7 @@ import CaronasConfig from "@/pages/CaronasConfig";
 import Suporte from "@/pages/Suporte";
 import Sos from "@/pages/Sos";
 import Funcionarios from "@/pages/Funcionarios";
+import FinanceiroEmpresa from "@/pages/FinanceiroEmpresa";
 import NotFound from "@/pages/not-found";
 import { podeAcessar, primeiraPagina } from "@/lib/permissoes";
 
@@ -89,6 +90,7 @@ function AppRoutes() {
         <Route path="/empresas-corporativas" component={EmpresasCorporativas} />
         <Route path="/usuarios" component={Usuarios} />
         <Route path="/pedidos" component={Pedidos} />
+        <Route path="/financeiro-empresa" component={FinanceiroEmpresa} />
         <Route path="/repasses-pagar" component={RepassesPagar} />
         <Route path="/repasses" component={Repasses} />
         <Route path="/corridas" component={Corridas} />

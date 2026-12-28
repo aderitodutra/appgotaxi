@@ -27,12 +27,9 @@ async function linha(query: SQL): Promise<any> {
 const num = (v: unknown) => Number(v) || 0;
 const dinheiro = (v: unknown) => Math.round(num(v) * 100) / 100;
 
-// GET /api/admin/dashboard/modulos?periodo=hoje|mes|total
-router.get("/modulos", async (req, res) => {
-  const p = String(req.query.periodo || "mes");
-  const periodo: Periodo = p === "hoje" || p === "total" ? p : "mes";
-  const desde = inicioPeriodo(periodo);
-  const apos = (col: string) => (desde ? sql`${sql.raw(col)} >= ${desde}::timestamp` : sql`TRUE`);
+// Ganho da GoTaxi por módulo entre `desde` e `ate` (UTC, sem fuso; null = sem limite).
+export async function receitaModulos(desde: string | null, ate: string | null = null) {
+  const apos = (col: string) => sql`${desde ? sql`${sql.raw(col)} >= ${desde}::timestamp` : sql`TRUE`} AND ${ate ? sql`${sql.raw(col)} < ${ate}::timestamp` : sql`TRUE`}`;
 
   const cfg = await linha(sql`SELECT taxa_repasse FROM configuracoes_plataforma LIMIT 1`);
   const padrao = num(cfg.taxa_repasse) > 0 ? Math.min(100, num(cfg.taxa_repasse)) : 3;
@@ -118,17 +115,21 @@ router.get("/modulos", async (req, res) => {
     vendas: num(v.vendas), bruto: dinheiro(v.bruto), liquido: dinheiro(v.liquido),
   });
 
-  return res.json({
-    periodo,
-    modulos: [
+  return [
       modulo("motoristas", "Motoristas de app", "motoristas", motoristas, soma(corridas)),
       modulo("entregas", "Entregas", "entregadores", entregadores, soma(entregas)),
       modulo("alimentacao", "Alimentação", "empresas", empFood, soma(food)),
       modulo("ecommerce", "E-commerce", "empresas", empEcom, soma(ecomPdv, ecomApp)),
       modulo("tur", "Tur Viagens", "empresas", empTur, soma(passagens, reservas)),
       modulo("servicos", "Serviços", "empresas", empServ, soma(servicos)),
-    ],
-  });
+  ];
+}
+
+// GET /api/admin/dashboard/modulos?periodo=hoje|mes|total
+router.get("/modulos", async (req, res) => {
+  const p = String(req.query.periodo || "mes");
+  const periodo: Periodo = p === "hoje" || p === "total" ? p : "mes";
+  return res.json({ periodo, modulos: await receitaModulos(inicioPeriodo(periodo)) });
 });
 
 export default router;
