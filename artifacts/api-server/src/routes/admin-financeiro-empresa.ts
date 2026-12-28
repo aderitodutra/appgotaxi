@@ -64,7 +64,12 @@ router.use(async (_req, res, next) => {
 
 const quem = (req: any) => String(req.adminUser?.email || req.adminUser?.nome || "admin");
 const num = (v: unknown) => Number(v) || 0;
-const centavos = (v: unknown) => Math.round(num(String(v ?? "").replace(",", ".")) * 100) / 100;
+// Aceita 2500, 2500.5, 2500,50 e 2.500,00.
+const centavos = (v: unknown) => {
+  let t = String(v ?? "").trim().replace(/\s|R\$/g, "");
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  return Math.round(num(t) * 100) / 100;
+};
 const dataOk = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v));
 const texto = (v: unknown, max: number) => (v === undefined || v === null ? null : String(v).trim().slice(0, max) || null);
 const FORMAS = ["pix", "transferencia", "dinheiro", "cartao", "boleto", "outro"];
