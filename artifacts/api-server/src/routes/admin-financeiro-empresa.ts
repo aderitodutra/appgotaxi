@@ -46,6 +46,7 @@ function ensureSchema(): Promise<void> {
         vencimento DATE NOT NULL, recorrente BOOLEAN NOT NULL DEFAULT FALSE,
         status VARCHAR(10) NOT NULL DEFAULT 'aberta' CHECK (status IN ('aberta','paga','cancelada')),
         pago_em DATE, lancamento_id INTEGER, salario_ref VARCHAR(20) UNIQUE, origem_id INTEGER, criado_em TIMESTAMPTZ DEFAULT NOW())`);
+      await db.execute(sql`ALTER TABLE fin_contas ADD COLUMN IF NOT EXISTS dia_recorrencia INTEGER`);
       await db.execute(sql`CREATE TABLE IF NOT EXISTS fin_receita_dia (
         dia DATE PRIMARY KEY, valor NUMERIC(12,2) NOT NULL, detalhe JSONB, calculado_em TIMESTAMPTZ DEFAULT NOW())`);
       await db.execute(sql`CREATE TABLE IF NOT EXISTS fin_log (
@@ -272,8 +273,9 @@ router.post("/contas", async (req, res) => {
     if (!(valor > 0)) return res.status(400).json({ error: "Informe um valor maior que zero." });
     if (!dataOk(b.vencimento)) return res.status(400).json({ error: "Vencimento inválido." });
     if (!categoria) return res.status(400).json({ error: "Escolha a categoria." });
-    const [r] = (await db.execute(sql`INSERT INTO fin_contas (favorecido, pessoa_id, categoria, descricao, valor, vencimento, recorrente)
-      VALUES (${favorecido}, ${Number(b.pessoa_id) || null}, ${categoria}, ${texto(b.descricao, 500)}, ${valor}, ${b.vencimento}::date, ${!!b.recorrente})
+    const [r] = (await db.execute(sql`INSERT INTO fin_contas (favorecido, pessoa_id, categoria, descricao, valor, vencimento, recorrente, dia_recorrencia)
+      VALUES (${favorecido}, ${Number(b.pessoa_id) || null}, ${categoria}, ${texto(b.descricao, 500)}, ${valor}, ${b.vencimento}::date, ${!!b.recorrente},
+              ${b.recorrente ? Number(String(b.vencimento).slice(8, 10)) : null})
       RETURNING id`)).rows as any[];
     return res.status(201).json({ id: r.id });
   } catch (err) { return erro(res, err, "nova conta"); }
@@ -294,12 +296,15 @@ router.post("/contas/:id/pagar", comUpload("comprovante"), async (req: any, res)
         VALUES ('saida', ${data}::date, ${c.valor}, ${c.categoria}, ${c.descricao}, ${forma}, ${c.favorecido}, ${c.pessoa_id}, ${comprovanteId}, ${id}, ${quem(req)})
         RETURNING id`)).rows as any[];
       await tx.execute(sql`UPDATE fin_contas SET status = 'paga', pago_em = ${data}::date, lancamento_id = ${l.id} WHERE id = ${id}`);
-      if (c.recorrente) {
-        const [y, m, d] = String(c.venc).split("-").map(Number);
+      // Só uma conta seguinte por conta: pagar de novo após excluir o pagamento não duplica.
+      const [jaTem] = (await tx.execute(sql`SELECT 1 FROM fin_contas WHERE origem_id = ${id} LIMIT 1`)).rows as any[];
+      if (c.recorrente && !jaTem) {
+        const [y, m, diaVenc] = String(c.venc).split("-").map(Number);
+        const d = Number(c.dia_recorrencia) || diaVenc;
         const ultimo = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
         const prox = new Date(Date.UTC(y, m, Math.min(d, ultimo))).toISOString().slice(0, 10);
-        await tx.execute(sql`INSERT INTO fin_contas (favorecido, pessoa_id, categoria, descricao, valor, vencimento, recorrente, origem_id)
-          VALUES (${c.favorecido}, ${c.pessoa_id}, ${c.categoria}, ${c.descricao}, ${c.valor}, ${prox}::date, true, ${id})`);
+        await tx.execute(sql`INSERT INTO fin_contas (favorecido, pessoa_id, categoria, descricao, valor, vencimento, recorrente, origem_id, dia_recorrencia)
+          VALUES (${c.favorecido}, ${c.pessoa_id}, ${c.categoria}, ${c.descricao}, ${c.valor}, ${prox}::date, true, ${id}, ${d})`);
       }
       return { status: 200 };
     });
