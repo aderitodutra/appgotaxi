@@ -89,6 +89,7 @@ function getPageLabel(location: string): string {
   if (location.startsWith("/alimentos")) return "Alimentação";
   if (location.startsWith("/usuarios")) return "Usuários";
   if (location.startsWith("/pedidos")) return "Pedidos";
+  if (location.startsWith("/financeiro-empresa")) return "Financeiro da Empresa";
   if (location.startsWith("/repasses-pagar")) return "Repasses a pagar";
   if (location.startsWith("/repasses")) return "Repasses a receber";
   if (location.startsWith("/corridas")) return "Corridas";
@@ -532,6 +533,17 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <div className="pt-3 pb-1">
             <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest px-3 mb-2">Financeiro</p>
           </div>
+          )}
+          {pode("/financeiro-empresa") && (
+          <Link href="/financeiro-empresa">
+            <a onClick={closeSidebar}
+              className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                location.startsWith("/financeiro-empresa") ? "bg-primary/15 text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
+              }`}>
+              <span className={location.startsWith("/financeiro-empresa") ? "text-primary" : "text-muted-foreground"}><IconRepasses /></span>
+              Financeiro da Empresa
+            </a>
+          </Link>
           )}
           {/* Repasses a pagar */}
           {pode("/repasses-pagar") && (
