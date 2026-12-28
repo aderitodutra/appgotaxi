@@ -365,6 +365,14 @@ router.patch("/pessoas/:id", async (req, res) => {
       salario = ${d.salario}, chave_pix = ${d.chave_pix}, dia_pagamento = ${d.dia_pagamento}, admissao = ${d.admissao}::date,
       usuario_id = ${d.usuario_id}, ativo = ${d.ativo}, obs = ${d.obs} WHERE id = ${Number(req.params.id)} RETURNING id`);
     if (!r.rows.length) return res.status(404).json({ error: "Cadastro não encontrado." });
+    // Salários ainda em aberto passam a usar o salário e o dia de pagamento novos.
+    if (d.tipo === "funcionario" && d.salario > 0) {
+      const dia = d.dia_pagamento || 5;
+      await db.execute(sql`UPDATE fin_contas SET favorecido = ${d.nome}, valor = ${d.salario},
+        vencimento = make_date(EXTRACT(YEAR FROM vencimento)::int, EXTRACT(MONTH FROM vencimento)::int,
+          LEAST(${dia}::int, EXTRACT(DAY FROM (date_trunc('month', vencimento) + INTERVAL '1 month - 1 day'))::int))
+        WHERE pessoa_id = ${Number(req.params.id)} AND salario_ref IS NOT NULL AND status = 'aberta'`);
+    }
     return res.json({ ok: true });
   } catch (err) { return erro(res, err, "editar pessoa"); }
 });
