@@ -537,6 +537,20 @@ router.post("/cadastro", async (req: Request, res: Response) => {
     const motorista = rows.rows[0] as any;
     const codigo_referral = gerarCodigoReferral(nome, motorista.id);
     await db.execute(sql`UPDATE motoristas_app SET codigo_referral = ${codigo_referral} WHERE id = ${motorista.id} AND codigo_referral IS NULL`);
+    if (String(indicado_por ?? "").trim()) {
+      try {
+        const afi = await resolveAfiliadoByCode(String(indicado_por));
+        if (afi) {
+          await db.execute(sql`
+            INSERT INTO afiliado_indicacoes (afiliado_id, nome_indicado, email_indicado, tipo_indicado, tipo_dispositivo, status, bonus_valor)
+            VALUES (${afi.afiliadoId}, ${nome}, ${email || null}, ${tipo}, 'app', 'pendente', 0)
+          `);
+          await db.execute(sql`UPDATE afiliados SET total_indicados = total_indicados + 1 WHERE id = ${afi.afiliadoId}`);
+        }
+      } catch (e) {
+        console.error("[cadastro] indicacao afiliado:", e);
+      }
+    }
     return res.status(201).json({ ...motorista, codigo_referral, token: issueMotoristaToken(motorista.id) });
   } catch (err: any) {
     if (err?.cause?.code === "23505" || err?.code === "23505") {
