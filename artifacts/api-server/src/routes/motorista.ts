@@ -69,12 +69,15 @@ router.get("/categorias", async (_req, res) => {
 
 // Tarifa mínima cobre os primeiros KM_FRANQUIA km; cada km além disso soma taxa_por_km.
 const KM_FRANQUIA = 2.5;
-// Só motoristas até a "Dist. chamada (km)" da categoria recebem a corrida e entram no preço da aproximação.
 // Com a tela apagada o Pro pode parar de mandar sinal; o aviso (FCM) ainda chega.
 // Quem mandou sinal nos últimos 3 min tem prioridade; até 15 min só se não houver outro.
 const SINAL_MAX_MIN = 15;
+// Entre 3 e 15 min sem sinal, só quem pode ser acordado pelo aviso (fcm_token).
+const SINAL_VALIDO = `ma.ultimo_ping > NOW() - INTERVAL '${SINAL_MAX_MIN} minutes'
+  AND (ma.ultimo_ping > NOW() - INTERVAL '3 minutes' OR NULLIF(ma.fcm_token, '') IS NOT NULL)`;
 const SINAL_RECENTE_PRIMEIRO = "(ma.ultimo_ping > NOW() - INTERVAL '3 minutes') DESC";
 
+// Só motoristas até a "Dist. chamada (km)" da categoria recebem a corrida e entram no preço da aproximação.
 function raioChamadaKm(tariff: { dist_chamada_km?: unknown }): number {
   const km = Number(tariff.dist_chamada_km);
   return Number.isFinite(km) && km > 0 ? km : 5;
@@ -125,7 +128,7 @@ router.post("/estimativa", async (req, res) => {
       ))) AS distancia_motorista_km
       FROM motoristas_app ma
       WHERE ma.online = true AND ma.lat IS NOT NULL AND ma.lng IS NOT NULL
-        AND ma.ultimo_ping > NOW() - INTERVAL '${SINAL_MAX_MIN} minutes'
+        AND ${SINAL_VALIDO}
         AND ma.status = 'aprovado'
         AND ${distanciaOrigemSql(coords[0], coords[1])} <= ${raioChamadaKm(tariff)}
         AND (
@@ -230,7 +233,7 @@ router.post("/solicitar", async (req, res) => {
         FROM motoristas_app ma
         WHERE ma.online = true
           AND ma.lat IS NOT NULL AND ma.lng IS NOT NULL
-          AND ma.ultimo_ping > NOW() - INTERVAL '${SINAL_MAX_MIN} minutes'
+          AND ${SINAL_VALIDO}
           AND ma.status = 'aprovado'
           AND ${distanciaOrigemSql(coords[0], coords[1])} <= ${raioChamadaKm(tariff)}
           AND (
@@ -599,7 +602,7 @@ router.get("/disponiveis", async (req, res) => {
       WHERE ma.online = true
         AND ma.lat IS NOT NULL
         AND ma.lng IS NOT NULL
-        AND ma.ultimo_ping > NOW() - INTERVAL '${SINAL_MAX_MIN} minutes'
+        AND ${SINAL_VALIDO}
         AND ma.status = 'aprovado'
         ${paymentFilter}
       ORDER BY ma.ultimo_ping DESC
