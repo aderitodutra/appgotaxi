@@ -1,7 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Request } from "express";
 
-const TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const TTL_MS = 365 * 24 * 60 * 60 * 1000;
+// O Pro não renova o token; tokens antigos (30 dias) valem até 1 ano após o login.
+const IDADE_MAX_MS = 365 * 24 * 60 * 60 * 1000;
 
 function secret() {
   const value = process.env.SESSION_SECRET || process.env.JWT_SECRET;
@@ -19,7 +21,7 @@ export function verifyMotoristaToken(token: string | undefined | null, now = Dat
   const match = token?.match(/^(ma_(\d+)_(\d+)_(\d+))_([a-f0-9]{64})$/);
   if (!match) return null;
   const issuedAt = Number(match[3]), expiresAt = Number(match[4]);
-  if (!Number.isSafeInteger(issuedAt) || !Number.isSafeInteger(expiresAt) || issuedAt > now + 60_000 || expiresAt <= now || expiresAt <= issuedAt) return null;
+  if (!Number.isSafeInteger(issuedAt) || !Number.isSafeInteger(expiresAt) || issuedAt > now + 60_000 || issuedAt + IDADE_MAX_MS <= now || expiresAt <= issuedAt) return null;
   const expected = createHmac("sha256", secret()).update(match[1]).digest("hex");
   const supplied = match[5];
   if (!timingSafeEqual(Buffer.from(expected), Buffer.from(supplied))) return null;
