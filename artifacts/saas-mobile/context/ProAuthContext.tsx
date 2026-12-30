@@ -89,6 +89,69 @@ const ProAuthContext = createContext<ProAuthContextType | null>(null);
 
 const PING_INTERVAL_MS = 15_000; // send GPS every 15 seconds
 
+// ── GPS com a tela apagada (Android) ─────────────────────────────────────────
+// Enquanto o motorista está ONLINE, um serviço em primeiro plano com a
+// notificação fixa "você está online" mantém o GPS e o sinal chegando à API,
+// mesmo com a tela apagada ou em outro app.
+let TaskManager: any = null;
+if (Platform.OS === "android" && Constants.appOwnership !== "expo") {
+  try { TaskManager = require("expo-task-manager"); } catch {}
+}
+const TAREFA_GPS_ONLINE = "gotaxi-pro-gps-online";
+let ultimoGpsSegundoPlano = 0;
+
+if (TaskManager && !TaskManager.isTaskDefined(TAREFA_GPS_ONLINE)) {
+  TaskManager.defineTask(TAREFA_GPS_ONLINE, async ({ data, error }: any) => {
+    if (error) return;
+    const locs = data?.locations;
+    const loc = Array.isArray(locs) ? locs[locs.length - 1] : null;
+    if (!loc?.coords || Date.now() - ultimoGpsSegundoPlano < 10_000) return;
+    ultimoGpsSegundoPlano = Date.now();
+    try {
+      const [[, raw], [, onlineRaw]] = await AsyncStorage.multiGet([STORAGE_KEY, ONLINE_KEY]);
+      const token = raw ? JSON.parse(raw)?.token : null;
+      if (onlineRaw !== "1" || !token) {
+        await pararGpsSegundoPlano();
+        return;
+      }
+      await fetch(`${API_BASE}/motorista-app/localizacao`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ lat: loc.coords.latitude, lng: loc.coords.longitude, online: true }),
+      });
+    } catch {}
+  });
+}
+
+async function iniciarGpsSegundoPlano() {
+  if (!TaskManager) return;
+  try {
+    const { status } = await Location.getForegroundPermissionsAsync();
+    if (status !== "granted") return;
+    if (await Location.hasStartedLocationUpdatesAsync(TAREFA_GPS_ONLINE)) return;
+    await Location.startLocationUpdatesAsync(TAREFA_GPS_ONLINE, {
+      accuracy: Location.Accuracy.Balanced,
+      timeInterval: PING_INTERVAL_MS,
+      distanceInterval: 0,
+      foregroundService: {
+        notificationTitle: "GoTaxi Pro: você está online",
+        notificationBody: "Recebendo chamadas. Toque para abrir o app.",
+        notificationColor: "#F59E0B",
+        killServiceOnDestroy: false,
+      },
+    });
+  } catch {}
+}
+
+async function pararGpsSegundoPlano() {
+  if (!TaskManager) return;
+  try {
+    if (await Location.hasStartedLocationUpdatesAsync(TAREFA_GPS_ONLINE)) {
+      await Location.stopLocationUpdatesAsync(TAREFA_GPS_ONLINE);
+    }
+  } catch {}
+}
+
 export function ProAuthProvider({ children }: { children: React.ReactNode }) {
   const [proUser, setProUser] = useState<ProUser | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -191,13 +254,15 @@ export function ProAuthProvider({ children }: { children: React.ReactNode }) {
     if (online) {
       // Mark online + push GPS immediately
       pingOnline();
-      sendGpsLocation();
+      sendGpsLocation().finally(iniciarGpsSegundoPlano);
       // Keep both alive on a timer
       pingRef.current = setInterval(() => {
         pingOnline();
         sendGpsLocation();
+        iniciarGpsSegundoPlano();
       }, PING_INTERVAL_MS);
     } else {
+      pararGpsSegundoPlano();
       pingOffline();
     }
     return () => { if (pingRef.current) clearInterval(pingRef.current); };
